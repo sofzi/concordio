@@ -5,10 +5,10 @@ from pydantic import BaseModel, Field
 
 
 class RegisterRequest(BaseModel):
-    username: str = Field(..., min_length=2, max_length=32)
+    username: str = Field(..., min_length=2, max_length=32, pattern=r"^[a-zA-Z0-9_.-]+$")
     display_name: Optional[str] = Field(None, max_length=40)
-    email: str = Field(..., min_length=4, max_length=120)
-    password: str = Field(..., min_length=4, max_length=128)
+    email: str = Field(..., min_length=5, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
 
 
 class LoginRequest(BaseModel):
@@ -43,5 +43,5 @@ class ChannelCreateRequest(BaseModel):
 
 class MessageCreateRequest(BaseModel):
     content: str = Field("", max_length=4000)
-    attachment_url: Optional[str] = ""
-    attachment_name: Optional[str] = ""
+    attachment_url: Optional[str] = Field("", max_length=300)
+    attachment_name: Optional[str] = Field("", max_length=180)

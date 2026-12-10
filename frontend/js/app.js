@@ -823,12 +823,14 @@ function renderChatMessages(scrollBottom = false) {
     prevAuthor = authorId;
     prevTime = msgTime;
 
-    const isImg = m.attachment_url && /\.(png|jpe?g|gif|webp)$/i.test(m.attachment_url);
-    const attachmentHtml = m.attachment_url
+    const safeAttachment =
+      m.attachment_url && m.attachment_url.startsWith("/uploads/") ? m.attachment_url : "";
+    const isImg = safeAttachment && /\.(png|jpe?g|gif|webp)$/i.test(safeAttachment);
+    const attachmentHtml = safeAttachment
       ? `<div class="msg-attachment">${
           isImg
-            ? `<img src="${escapeHtml(m.attachment_url)}" alt="${escapeHtml(m.attachment_name)}" />`
-            : `<a class="file-chip" href="${escapeHtml(m.attachment_url)}" target="_blank">📎 ${escapeHtml(m.attachment_name || "Arquivo")}</a>`
+            ? `<img src="${escapeHtml(safeAttachment)}" alt="${escapeHtml(m.attachment_name)}" />`
+            : `<a class="file-chip" href="${escapeHtml(safeAttachment)}" target="_blank" rel="noopener noreferrer">📎 ${escapeHtml(m.attachment_name || "Arquivo")}</a>`
         }</div>`
       : "";
 

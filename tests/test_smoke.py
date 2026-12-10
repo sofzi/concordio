@@ -37,10 +37,12 @@ class SherexSmokeTest(unittest.TestCase):
                 "username": "alice",
                 "display_name": "Alice",
                 "email": "alice@test.local",
-                "password": "secret",
+                "password": "Secret123!",
             },
         )
         self.assertEqual(r1.status_code, 200, r1.text)
+        self.assertEqual(r1.headers.get("x-frame-options"), "DENY")
+        self.assertEqual(r1.headers.get("x-content-type-options"), "nosniff")
         alice_token = r1.json()["token"]
         alice_id = r1.json()["user"]["id"]
 
@@ -50,7 +52,7 @@ class SherexSmokeTest(unittest.TestCase):
                 "username": "bob",
                 "display_name": "Bob",
                 "email": "bob@test.local",
-                "password": "secret",
+                "password": "Secret123!",
             },
         )
         self.assertEqual(r2.status_code, 200, r2.text)
@@ -60,11 +62,17 @@ class SherexSmokeTest(unittest.TestCase):
         h_alice = {"Authorization": f"Bearer {alice_token}"}
         h_bob = {"Authorization": f"Bearer {bob_token}"}
 
-        # 2. Friend request & accept
+        # 2. Non-friend DM blocked (IDOR check) & friend request/accept
+        blocked_dm = self.client.post(
+            f"/api/dms/{bob_id}/messages", json={"content": "oi"}, headers=h_alice
+        )
+        self.assertEqual(blocked_dm.status_code, 403)
+
         fr = self.client.post(
             "/api/friends/request", json={"username": "bob"}, headers=h_alice
         )
         self.assertEqual(fr.status_code, 200)
+        self.assertNotIn("email", fr.json()["target"])
         acc = self.client.post(f"/api/friends/{alice_id}/accept", headers=h_bob)
         self.assertEqual(acc.status_code, 200)
 
@@ -115,6 +123,38 @@ class SherexSmokeTest(unittest.TestCase):
             ev2 = ws.receive_json()
             self.assertEqual(len(ev2["participants"]), 0)
 
+
+    def test_security_guards(self) -> None:
+        # Weak password rejected
+        weak = self.client.post(
+            "/api/auth/register",
+            json={
+                "username": "charlie",
+                "email": "charlie@test.local",
+                "password": "123",
+            },
+        )
+        self.assertEqual(weak.status_code, 422)
+
+        # Register valid user for upload/attachment checks
+        reg = self.client.post(
+            "/api/auth/register",
+            json={
+                "username": "charlie",
+                "email": "charlie@test.local",
+                "password": "Password123!",
+            },
+        )
+        self.assertEqual(reg.status_code, 200)
+        headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+        # Dangerous upload extension (.html) rejected
+        bad_upload = self.client.post(
+            "/api/upload",
+            files={"file": ("evil.html", b"<script>alert(1)</script>", "text/html")},
+            headers=headers,
+        )
+        self.assertEqual(bad_upload.status_code, 400)
 
     def test_postgres_sql_adapter(self) -> None:
         sql = "INSERT OR IGNORE INTO server_members (server_id, user_id) VALUES (?, ?)"

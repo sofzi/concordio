@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import os
+from pathlib import Path
 import secrets
 from typing import Optional
 
@@ -12,7 +13,19 @@ import jwt
 
 from backend.db import db_session
 
-SECRET_KEY = os.environ.get("SHEREX_SECRET") or secrets.token_hex(32)
+def _load_secret_key() -> str:
+    env_secret = os.environ.get("SHEREX_SECRET", "").strip()
+    if env_secret:
+        return env_secret
+    secret_file = Path(__file__).resolve().parent.parent / ".secret"
+    if secret_file.exists():
+        return secret_file.read_text(encoding="utf-8").strip()
+    generated = secrets.token_hex(32)
+    secret_file.write_text(generated, encoding="utf-8")
+    return generated
+
+
+SECRET_KEY = _load_secret_key()
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_DAYS = 14
 
@@ -34,6 +47,8 @@ def create_access_token(user_id: str) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
+        "iss": "sherex",
+        "type": "access",
         "iat": now,
         "exp": now + timedelta(days=TOKEN_EXPIRE_DAYS),
     }
@@ -43,7 +58,14 @@ def create_access_token(user_id: str) -> str:
 def decode_token(token: str) -> Optional[str]:
     """Decode a JWT token and return the user ID, or None if invalid."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM],
+            issuer="sherex",
+        )
+        if payload.get("type") != "access":
+            return None
         return payload.get("sub")
     except jwt.PyJWTError:
         return None

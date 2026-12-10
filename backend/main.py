@@ -1,9 +1,9 @@
 """FastAPI application, REST endpoints, and WebSocket hub for Sherex."""
 
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import secrets
-import shutil
 from typing import Dict, List, Set
 import uuid
 
@@ -13,6 +13,7 @@ from fastapi import (
     File,
     HTTPException,
     Query,
+    Request,
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
@@ -40,6 +41,14 @@ from backend.schemas import (
     ServerCreateRequest,
     ServerJoinRequest,
 )
+from backend.security import (
+    ALLOWED_UPLOAD_EXTENSIONS,
+    MAX_UPLOAD_BYTES,
+    SecurityHeadersMiddleware,
+    get_client_ip,
+    rate_limiter,
+    validate_hex_color,
+)
 from backend.ws_manager import manager
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -55,7 +64,15 @@ AVATAR_PALETTE = [
     "#00A8FC",
 ]
 
-app = FastAPI(title="Sherex", version="1.0.0")
+_IS_PROD = bool(os.environ.get("DATABASE_URL") or os.environ.get("SHEREX_ENV") == "production")
+app = FastAPI(
+    title="Sherex",
+    version="1.0.0",
+    docs_url=None if _IS_PROD else "/docs",
+    redoc_url=None if _IS_PROD else "/redoc",
+    openapi_url=None if _IS_PROD else "/openapi.json",
+)
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 def utc_now() -> str:
@@ -69,12 +86,38 @@ def effective_status(user_row: dict) -> str:
     return user_row.get("status") or "online"
 
 
-def serialize_user(row: dict) -> dict:
+def serialize_user(row: dict, include_email: bool = False) -> dict:
     data = dict(row)
     data.pop("password_hash", None)
+    if not include_email:
+        data.pop("email", None)
     data["is_online"] = effective_status(row) != "offline"
     data["effective_status"] = effective_status(row)
     return data
+
+
+def are_friends(user_a: str, user_b: str) -> bool:
+    """Return True if user_a and user_b have an accepted friendship."""
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT 1 FROM friendships
+            WHERE status = 'accepted'
+              AND ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))
+            """,
+            (user_a, user_b, user_b, user_a),
+        ).fetchone()
+    return row is not None
+
+
+def validate_attachment_url(url: str) -> str:
+    """Only allow local /uploads/... paths without traversal."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return ""
+    if not cleaned.startswith("/uploads/") or ".." in cleaned or "\\" in cleaned:
+        raise HTTPException(status_code=400, detail="URL de anexo inválida.")
+    return cleaned
 
 
 def get_server_member_ids(server_id: str) -> List[str]:
@@ -168,7 +211,8 @@ def on_startup() -> None:
 
 
 @app.post("/api/auth/register")
-async def register(payload: RegisterRequest) -> dict:
+async def register(payload: RegisterRequest, request: Request) -> dict:
+    rate_limiter.check(f"auth:{get_client_ip(request)}", max_hits=12, window_seconds=60)
     username = payload.username.strip()
     email = payload.email.strip().lower()
     display_name = (payload.display_name or username).strip()
@@ -212,11 +256,12 @@ async def register(payload: RegisterRequest) -> dict:
 
     user = get_user_by_id(user_id)
     token = create_access_token(user_id)
-    return {"token": token, "user": serialize_user(user)}
+    return {"token": token, "user": serialize_user(user, include_email=True)}
 
 
 @app.post("/api/auth/login")
-async def login(payload: LoginRequest) -> dict:
+async def login(payload: LoginRequest, request: Request) -> dict:
+    rate_limiter.check(f"auth:{get_client_ip(request)}", max_hits=12, window_seconds=60)
     identifier = payload.login.strip()
     with db_session() as conn:
         row = conn.execute(
@@ -229,12 +274,12 @@ async def login(payload: LoginRequest) -> dict:
             detail="Usuário/e-mail ou senha incorretos.",
         )
     token = create_access_token(row["id"])
-    return {"token": token, "user": serialize_user(dict(row))}
+    return {"token": token, "user": serialize_user(dict(row), include_email=True)}
 
 
 @app.get("/api/auth/me")
 async def get_me(current_user: dict = Depends(get_current_user)) -> dict:
-    return serialize_user(current_user)
+    return serialize_user(current_user, include_email=True)
 
 
 @app.patch("/api/auth/me")
@@ -249,7 +294,9 @@ async def update_me(
     if payload.custom_status is not None:
         updates["custom_status"] = payload.custom_status.strip()
     if payload.avatar_color is not None:
-        updates["avatar_color"] = payload.avatar_color
+        updates["avatar_color"] = validate_hex_color(
+            payload.avatar_color, default=current_user["avatar_color"]
+        )
 
     if updates:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
@@ -303,6 +350,7 @@ async def list_friends(current_user: dict = Depends(get_current_user)) -> dict:
 async def send_friend_request(
     payload: FriendRequestCreate, current_user: dict = Depends(get_current_user)
 ) -> dict:
+    rate_limiter.check(f"friend:{current_user['id']}", max_hits=15, window_seconds=60)
     target_name = payload.username.strip()
     uid = current_user["id"]
 
@@ -397,6 +445,10 @@ async def get_dm_messages(
     friend_id: str, current_user: dict = Depends(get_current_user)
 ) -> List[dict]:
     uid = current_user["id"]
+    if not are_friends(uid, friend_id):
+        raise HTTPException(
+            status_code=403, detail="Você só pode ler DMs de amigos adicionados."
+        )
     with db_session() as conn:
         rows = conn.execute(
             """
@@ -419,8 +471,14 @@ async def send_dm_message(
     payload: MessageCreateRequest,
     current_user: dict = Depends(get_current_user),
 ) -> dict:
+    rate_limiter.check(f"msg:{current_user['id']}", max_hits=30, window_seconds=15)
+    if not are_friends(current_user["id"], friend_id):
+        raise HTTPException(
+            status_code=403, detail="Você só pode enviar DMs para amigos adicionados."
+        )
     content = payload.content.strip()
-    if not content and not payload.attachment_url:
+    attachment_url = validate_attachment_url(payload.attachment_url or "")
+    if not content and not attachment_url:
         raise HTTPException(status_code=400, detail="Mensagem vazia.")
 
     msg_id = str(uuid.uuid4())
@@ -526,7 +584,7 @@ async def create_server(
             (
                 server_id,
                 payload.name.strip(),
-                payload.icon_color or "#5865F2",
+                validate_hex_color(payload.icon_color or "#5865F2"),
                 current_user["id"],
                 invite_code,
                 now,
@@ -658,8 +716,10 @@ async def send_channel_message(
     payload: MessageCreateRequest,
     current_user: dict = Depends(get_current_user),
 ) -> dict:
+    rate_limiter.check(f"msg:{current_user['id']}", max_hits=30, window_seconds=15)
     content = payload.content.strip()
-    if not content and not payload.attachment_url:
+    attachment_url = validate_attachment_url(payload.attachment_url or "")
+    if not content and not attachment_url:
         raise HTTPException(status_code=400, detail="Mensagem vazia.")
 
     with db_session() as conn:
@@ -722,11 +782,35 @@ async def send_channel_message(
 async def upload_file(
     file: UploadFile = File(...), current_user: dict = Depends(get_current_user)
 ) -> dict:
+    rate_limiter.check(f"upload:{current_user['id']}", max_hits=15, window_seconds=60)
     safe_name = Path(file.filename or "arquivo").name
-    unique_name = f"{uuid.uuid4().hex[:10]}_{safe_name}"
+    ext = Path(safe_name).suffix.lower()
+    if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Tipo de arquivo não permitido ({ext or 'sem extensão'}).",
+        )
+
+    unique_name = f"{uuid.uuid4().hex[:12]}{ext}"
     dest = UPLOADS_DIR / unique_name
-    with dest.open("wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    total = 0
+    try:
+        with dest.open("wb") as buffer:
+            while True:
+                chunk = await file.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Arquivo muito grande (limite de 10 MB).",
+                    )
+                buffer.write(chunk)
+    except Exception:
+        if dest.exists():
+            dest.unlink(missing_ok=True)
+        raise
     return {"url": f"/uploads/{unique_name}", "name": safe_name}
 
 
@@ -787,17 +871,39 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                         ch = conn.execute(
                             "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
                         ).fetchone()
-                    if ch:
+                        is_member = (
+                            ch
+                            and conn.execute(
+                                "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+                                (ch["server_id"], user_id),
+                            ).fetchone()
+                        )
+                    if is_member:
                         members = [
                             m for m in get_server_member_ids(ch["server_id"]) if m != user_id
                         ]
                         await manager.broadcast_to_users(members, payload)
-                elif dm_user_id:
+                elif dm_user_id and are_friends(user_id, dm_user_id):
                     await manager.send_to_user(dm_user_id, payload)
 
             elif ev_type == "voice_join":
                 channel_id = data.get("channel_id")
                 if not channel_id:
+                    continue
+                with db_session() as conn:
+                    ch = conn.execute(
+                        "SELECT server_id, type FROM channels WHERE id = ?",
+                        (channel_id,),
+                    ).fetchone()
+                    is_member = (
+                        ch
+                        and ch["type"] == "voice"
+                        and conn.execute(
+                            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+                            (ch["server_id"], user_id),
+                        ).fetchone()
+                    )
+                if not is_member:
                     continue
                 prev_ch, participants = manager.join_voice(
                     channel_id,
@@ -829,14 +935,19 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
 
             elif ev_type == "rtc_signal":
                 target_id = data.get("target_user_id")
-                if target_id:
+                my_voice = manager.user_voice_channel.get(user_id)
+                if (
+                    target_id
+                    and my_voice
+                    and manager.user_voice_channel.get(target_id) == my_voice
+                ):
                     await manager.send_to_user(
                         target_id,
                         {
                             "type": "rtc_signal",
                             "from_user_id": user_id,
                             "from_user": serialize_user(user),
-                            "channel_id": data.get("channel_id"),
+                            "channel_id": my_voice,
                             "signal_type": data.get("signal_type"),
                             "data": data.get("data"),
                         },
@@ -844,7 +955,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
 
             elif ev_type == "dm_call_signal":
                 target_id = data.get("target_user_id")
-                if target_id:
+                if target_id and are_friends(user_id, target_id):
                     await manager.send_to_user(
                         target_id,
                         {
