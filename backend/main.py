@@ -1,10 +1,15 @@
 """FastAPI application, REST endpoints, and WebSocket hub for Sherex."""
 
 from datetime import datetime, timezone
+import hashlib
+import json
 import os
 from pathlib import Path
 import secrets
+import time
 from typing import Dict, List, Set
+import urllib.parse
+import urllib.request
 import uuid
 
 from fastapi import (
@@ -33,6 +38,7 @@ from backend.auth import (
 from backend.db import db_session, init_db
 from backend.schemas import (
     ChannelCreateRequest,
+    ChannelUpdateRequest,
     FriendRequestCreate,
     LoginRequest,
     MessageCreateRequest,
@@ -115,13 +121,15 @@ def are_friends(user_a: str, user_b: str) -> bool:
 
 
 def validate_attachment_url(url: str) -> str:
-    """Only allow local /uploads/... paths without traversal."""
+    """Only allow local /uploads/... or Cloudinary https://res.cloudinary.com/... URLs."""
     cleaned = (url or "").strip()
     if not cleaned:
         return ""
-    if not cleaned.startswith("/uploads/") or ".." in cleaned or "\\" in cleaned:
+    if ".." in cleaned or "\\" in cleaned:
         raise HTTPException(status_code=400, detail="URL de anexo inválida.")
-    return cleaned
+    if cleaned.startswith("/uploads/") or cleaned.startswith("https://res.cloudinary.com/"):
+        return cleaned
+    raise HTTPException(status_code=400, detail="URL de anexo inválida.")
 
 
 def delete_upload_file(url: str) -> None:
@@ -134,11 +142,11 @@ def delete_upload_file(url: str) -> None:
 
 
 def prune_channel_messages(conn, channel_id: str, limit: int = MAX_MESSAGES_PER_THREAD) -> None:
-    """Keep only the newest `limit` messages in a channel and clean old reactions/files."""
+    """Keep only the newest `limit` unpinned messages in a channel and clean old reactions/files."""
     overflow = conn.execute(
         """
         SELECT id, attachment_url FROM messages
-        WHERE channel_id = ?
+        WHERE channel_id = ? AND COALESCE(is_pinned, 0) = 0
         ORDER BY created_at DESC
         LIMIT 100000 OFFSET ?
         """,
@@ -647,6 +655,7 @@ async def send_dm_message(
             "attachment_url": attachment_url,
             "attachment_name": payload.attachment_name or "",
             "reply_to_id": reply_to_id,
+            "is_pinned": 0,
             "edited_at": "",
             "created_at": now,
             "username": current_user["username"],
@@ -871,6 +880,54 @@ async def create_channel(
     return channel
 
 
+@app.patch("/api/servers/{server_id}/channels/{channel_id}")
+async def update_channel(
+    server_id: str,
+    channel_id: str,
+    payload: ChannelUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode editar canais.")
+        ch = conn.execute(
+            "SELECT * FROM channels WHERE id = ? AND server_id = ?", (channel_id, server_id)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        new_name = payload.name.strip()
+        if ch["type"] == "text":
+            new_name = new_name.lower().replace(" ", "-")
+        conn.execute("UPDATE channels SET name = ? WHERE id = ?", (new_name, channel_id))
+        updated = dict(conn.execute("SELECT * FROM channels WHERE id = ?", (channel_id,)).fetchone())
+
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(member_ids, {"type": "server_updated", "server_id": server_id})
+    return updated
+
+
+@app.delete("/api/servers/{server_id}/channels/{channel_id}")
+async def delete_channel(
+    server_id: str,
+    channel_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode excluir canais.")
+        cur = conn.execute(
+            "DELETE FROM channels WHERE id = ? AND server_id = ?", (channel_id, server_id)
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(member_ids, {"type": "server_updated", "server_id": server_id})
+    return {"ok": True}
+
+
 @app.get("/api/channels/{channel_id}/messages")
 async def get_channel_messages(
     channel_id: str, current_user: dict = Depends(get_current_user)
@@ -957,6 +1014,7 @@ async def send_channel_message(
             "attachment_url": attachment_url,
             "attachment_name": payload.attachment_name or "",
             "reply_to_id": reply_to_id,
+            "is_pinned": 0,
             "edited_at": "",
             "created_at": now,
             "username": current_user["username"],
@@ -1048,6 +1106,75 @@ async def delete_channel_message(
         },
     )
     return {"ok": True}
+
+
+@app.get("/api/channels/{channel_id}/pins")
+async def get_pinned_messages(
+    channel_id: str, current_user: dict = Depends(get_current_user)
+) -> List[dict]:
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        member = conn.execute(
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            (ch["server_id"], current_user["id"]),
+        ).fetchone()
+        if not member:
+            raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+        rows = conn.execute(
+            """
+            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+            FROM messages m
+            JOIN users u ON u.id = m.author_id
+            WHERE m.channel_id = ? AND COALESCE(m.is_pinned, 0) = 1
+            ORDER BY m.created_at DESC
+            """,
+            (channel_id,),
+        ).fetchall()
+        return attach_message_extras(conn, [dict(r) for r in rows], "messages")
+
+
+@app.post("/api/channels/{channel_id}/messages/{message_id}/pin")
+async def toggle_pin_message(
+    channel_id: str,
+    message_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        member = conn.execute(
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            (ch["server_id"], current_user["id"]),
+        ).fetchone()
+        if not member:
+            raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+        msg = conn.execute(
+            "SELECT COALESCE(is_pinned, 0) AS pinned FROM messages WHERE id = ? AND channel_id = ?",
+            (message_id, channel_id),
+        ).fetchone()
+        if not msg:
+            raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+        new_pin = 0 if msg["pinned"] else 1
+        conn.execute("UPDATE messages SET is_pinned = ? WHERE id = ?", (new_pin, message_id))
+
+    member_ids = get_server_member_ids(ch["server_id"])
+    await manager.broadcast_to_users(
+        member_ids,
+        {
+            "type": "channel_message_pinned",
+            "channel_id": channel_id,
+            "message_id": message_id,
+            "is_pinned": new_pin,
+        },
+    )
+    return {"message_id": message_id, "is_pinned": new_pin}
 
 
 @app.post("/api/messages/{message_id}/reactions")
@@ -1191,6 +1318,48 @@ async def upload_file(
         if dest.exists():
             dest.unlink(missing_ok=True)
         raise
+
+    cloudinary_url = os.environ.get("CLOUDINARY_URL", "").strip()
+    if cloudinary_url.startswith("cloudinary://"):
+        try:
+            parsed = urllib.parse.urlparse(cloudinary_url)
+            cloud_name = parsed.hostname or ""
+            api_key = urllib.parse.unquote(parsed.username or "")
+            api_secret = urllib.parse.unquote(parsed.password or "")
+            timestamp = str(int(time.time()))
+            sig_base = f"folder=sherex&timestamp={timestamp}{api_secret}"
+            signature = hashlib.sha1(sig_base.encode("utf-8")).hexdigest()
+
+            boundary = f"----SherexBoundary{uuid.uuid4().hex}"
+            file_bytes = dest.read_bytes()
+            parts = []
+            for k, v in [
+                ("api_key", api_key),
+                ("folder", "sherex"),
+                ("timestamp", timestamp),
+                ("signature", signature),
+            ]:
+                parts.append(
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8")
+                )
+            parts.append(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode("utf-8")
+                + file_bytes
+                + f"\r\n--{boundary}--\r\n".encode("utf-8")
+            )
+            req = urllib.request.Request(
+                f"https://api.cloudinary.com/v1_1/{cloud_name}/auto/upload",
+                data=b"".join(parts),
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                cloud_res = json.loads(resp.read().decode("utf-8"))
+            dest.unlink(missing_ok=True)
+            return {"url": cloud_res["secure_url"], "name": safe_name}
+        except Exception:
+            pass
+
     return {"url": f"/uploads/{unique_name}", "name": safe_name}
 
 

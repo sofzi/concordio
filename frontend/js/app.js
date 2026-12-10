@@ -26,6 +26,9 @@ const state = {
   deafened: false,
   pttEnabled: localStorage.getItem("sherex_ptt") === "1",
   pttKey: localStorage.getItem("sherex_ptt_key") || "Space",
+  soundsEnabled: localStorage.getItem("sherex_sounds") !== "0",
+  compactChat: localStorage.getItem("sherex_compact") === "1",
+  liveQuality: localStorage.getItem("sherex_live_quality") || "720p30",
   voiceChannelId: null,
   voiceStageMinimized: false,
   typingUsers: new Map(),
@@ -50,6 +53,7 @@ const rtc = new RtcManager({
 });
 
 rtc.setPushToTalk(state.pttEnabled);
+rtc.screenQuality = state.liveQuality;
 
 // ---------- Utilities ----------
 
@@ -78,7 +82,25 @@ function initials(name = "?") {
 }
 
 function safeUploadPath(url) {
-  return url && typeof url === "string" && url.startsWith("/uploads/") ? url : "";
+  if (!url || typeof url !== "string") return "";
+  if (url.startsWith("/uploads/") || url.startsWith("https://res.cloudinary.com/")) return url;
+  return "";
+}
+
+function isMentioningMe(text = "") {
+  if (!state.user || !text) return false;
+  const lower = text.toLowerCase();
+  return lower.includes(`@${state.user.username.toLowerCase()}`) || lower.includes("@everyone");
+}
+
+function formatMessageText(text = "") {
+  const escaped = escapeHtml(text);
+  const myHandle = state.user ? state.user.username.toLowerCase() : "";
+  return escaped.replace(/(^|\s)(@[a-zA-Z0-9_.-]+)/g, (_, lead, tag) => {
+    const clean = tag.slice(1).toLowerCase();
+    const isMe = clean === "everyone" || (myHandle && clean === myHandle);
+    return `${lead}<span class="mention ${isMe ? "me" : ""}">${tag}</span>`;
+  });
 }
 
 function avatarInner(u) {
@@ -107,13 +129,15 @@ function showToast(msg, type = "info") {
   setTimeout(() => el.remove(), 3500);
 }
 
-function openModal(html) {
+function openModal(html, wide = false) {
+  $("modal-box").classList.toggle("wide", Boolean(wide));
   $("modal-box").innerHTML = html;
   $("modal-overlay").classList.remove("hidden");
 }
 
 function closeModal() {
   $("modal-overlay").classList.add("hidden");
+  $("modal-box").classList.remove("wide");
   $("modal-box").innerHTML = "";
 }
 
@@ -217,8 +241,22 @@ async function handleWsEvent(data) {
         }
       } else if (msg.author_id !== state.user.id) {
         state.unreadChannels[msg.channel_id] = (state.unreadChannels[msg.channel_id] || 0) + 1;
-        sounds.message();
+        if (state.soundsEnabled) sounds.message();
+        if (isMentioningMe(msg.content)) {
+          showToast(`${msg.display_name} mencionou você!`, "info");
+        }
         renderSidebar();
+      }
+      break;
+    }
+
+    case "channel_message_pinned": {
+      if (state.viewMode === "server" && state.activeChannelId === data.channel_id) {
+        const m = state.messages.find((x) => x.id === data.message_id);
+        if (m) {
+          m.is_pinned = data.is_pinned;
+          renderChatMessages(false);
+        }
       }
       break;
     }
@@ -676,12 +714,14 @@ function renderMainHeader() {
       <span>${escapeHtml(ch ? ch.name : "canal")}</span>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
+      <button type="button" class="btn-ghost btn-sm" id="open-pins-btn" title="Mensagens Fixadas">📌 Fixadas</button>
       <button type="button" class="btn-ghost btn-sm" id="copy-invite-header-btn" title="Copiar convite">
         Convite: <strong>${escapeHtml(srv?.invite_code || "")}</strong>
       </button>
       <button type="button" class="icon-btn" id="toggle-members-btn" title="Lista de Membros">👥</button>
     </div>
   `;
+  $("open-pins-btn")?.addEventListener("click", () => openPinnedMessagesModal());
   $("copy-invite-header-btn")?.addEventListener("click", () => {
     navigator.clipboard?.writeText(srv?.invite_code || "");
     showToast(`Código copiado: ${srv?.invite_code}`, "success");
@@ -974,6 +1014,7 @@ function renderReplyBanner() {
 function renderChatMessages(scrollBottom = false) {
   const box = $("chat-messages");
   if (!box) return;
+  box.classList.toggle("compact-chat", state.compactChat);
 
   const isDm = state.viewMode === "home";
   const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
@@ -1028,19 +1069,23 @@ function renderChatMessages(scrollBottom = false) {
       <div class="msg-actions">
         <button type="button" data-reply-msg="${m.id}" title="Responder">↩️</button>
         <button type="button" data-quick-react="${m.id}" title="Reagir">😀</button>
+        ${!isDm ? `<button type="button" data-pin-msg="${m.id}" title="${m.is_pinned ? "Desafixar" : "Fixar"}">📌</button>` : ""}
         ${isMine ? `<button type="button" data-edit-msg="${m.id}" title="Editar">✏️</button>` : ""}
         ${canDelete ? `<button type="button" data-del-msg="${m.id}" title="Apagar">🗑️</button>` : ""}
       </div>
     `;
 
     const editedTag = m.edited_at ? `<span class="msg-edited">(editado)</span>` : "";
+    const pinTag = m.is_pinned ? `<span class="msg-pin-tag">📌 fixada</span>` : "";
+    const mentionedClass = isMentioningMe(m.content) ? "mentioned" : "";
+    const renderedContent = m.content ? formatMessageText(m.content) : "";
 
     if (compact) {
       html += `
-        <div class="msg-group compact">
+        <div class="msg-group compact ${mentionedClass}">
           ${actionsHtml}
           <div class="msg-content-wrap">
-            ${m.content ? `<div class="msg-text">${escapeHtml(m.content)}${editedTag}</div>` : ""}
+            ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}${pinTag}</div>` : ""}
             ${attachmentHtml}
             ${reactionsHtml}
           </div>
@@ -1048,7 +1093,7 @@ function renderChatMessages(scrollBottom = false) {
       `;
     } else {
       html += `
-        <div class="msg-group">
+        <div class="msg-group ${mentionedClass}">
           ${actionsHtml}
           <div class="msg-avatar" style="background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
           <div class="msg-content-wrap">
@@ -1056,8 +1101,9 @@ function renderChatMessages(scrollBottom = false) {
             <div class="msg-header">
               <span class="msg-author">${escapeHtml(m.display_name)}</span>
               <span class="msg-time">${formatTime(m.created_at)}</span>
+              ${pinTag}
             </div>
-            ${m.content ? `<div class="msg-text">${escapeHtml(m.content)}${editedTag}</div>` : ""}
+            ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}</div>` : ""}
             ${attachmentHtml}
             ${reactionsHtml}
           </div>
@@ -1091,6 +1137,13 @@ function renderChatMessages(scrollBottom = false) {
 
   box.querySelectorAll("[data-edit-msg]").forEach((btn) => {
     btn.addEventListener("click", () => openEditMessageModal(btn.dataset.editMsg));
+  });
+
+  box.querySelectorAll("[data-pin-msg]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await api.togglePinMessage(state.activeChannelId, btn.dataset.pinMsg);
+      showToast(res.is_pinned ? "Mensagem fixada!" : "Mensagem desafixada.", "info");
+    });
   });
 
   box.querySelectorAll("[data-del-msg]").forEach((btn) => {
@@ -1385,62 +1438,46 @@ $("add-server-btn").addEventListener("click", () => {
   });
 });
 
-function openServerSettingsModal(srv) {
-  const isOwner = srv.owner_id === state.user.id;
+async function openPinnedMessagesModal() {
+  if (!state.activeChannelId) return;
+  const pins = await api.getPinnedMessages(state.activeChannelId);
   openModal(`
-    <h2 class="modal-title">${escapeHtml(srv.name)}</h2>
-    <p class="modal-sub">Convite do servidor: <strong>${escapeHtml(srv.invite_code)}</strong></p>
-    <button type="button" class="btn-ghost btn-full" id="copy-srv-inv-btn">Copiar Código de Convite</button>
-    ${
-      isOwner
-        ? `
-      <div style="margin:16px 0;border-top:1px solid var(--divider)"></div>
-      <form id="srv-edit-form">
-        <div class="form-group">
-          <label>NOME DO SERVIDOR</label>
-          <input type="text" id="srv-edit-name" value="${escapeHtml(srv.name)}" required />
-        </div>
-        <div class="form-group">
-          <label>ÍCONE DO SERVIDOR (IMAGEM)</label>
-          <input type="file" id="srv-icon-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn-ghost" id="close-srv-modal">Fechar</button>
-          <button type="submit" class="btn-blurple">Salvar Servidor</button>
-        </div>
-      </form>
-    `
-        : `<div class="modal-actions"><button type="button" class="btn-ghost" id="close-srv-modal">Fechar</button></div>`
-    }
-  `);
-
-  $("copy-srv-inv-btn").addEventListener("click", () => {
-    navigator.clipboard?.writeText(srv.invite_code);
-    showToast("Convite copiado!", "success");
-  });
-  $("close-srv-modal").addEventListener("click", closeModal);
-
-  if (isOwner) {
-    $("srv-edit-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const body = { name: $("srv-edit-name").value.trim() };
-        const file = $("srv-icon-file").files?.[0];
-        if (file) {
-          const up = await api.uploadFile(file);
-          body.icon_url = up.url;
-        }
-        await api.updateServer(srv.id, body);
-        state.servers = await api.getServers();
-        closeModal();
-        renderServerRail();
-        renderSidebar();
-        showToast("Servidor atualizado!", "success");
-      } catch (err) {
-        showToast(err.message, "error");
+    <h2 class="modal-title">📌 Mensagens Fixadas</h2>
+    <p class="modal-sub">Mensagens fixadas nunca são apagadas na limpeza automática.</p>
+    <div style="max-height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px">
+      ${
+        pins.length === 0
+          ? `<p style="color:var(--text-muted)">Nenhuma mensagem fixada neste canal.</p>`
+          : pins
+              .map(
+                (p) => `
+          <div style="background:var(--bg-secondary);padding:10px 12px;border-radius:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <strong>${escapeHtml(p.display_name)}</strong>
+              <button type="button" class="btn-ghost btn-sm" data-unpin-id="${p.id}">Desafixar</button>
+            </div>
+            <div style="font-size:14px">${formatMessageText(p.content || "[anexo]")}</div>
+          </div>
+        `
+              )
+              .join("")
       }
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="close-pins-btn">Fechar</button>
+    </div>
+  `);
+  $("close-pins-btn").addEventListener("click", closeModal);
+  $("modal-box").querySelectorAll("[data-unpin-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api.togglePinMessage(state.activeChannelId, btn.dataset.unpinId);
+      openPinnedMessagesModal();
     });
-  }
+  });
+}
+
+function openServerSettingsModal(srv) {
+  openSettingsModal("server", srv);
 }
 
 function openCreateChannelModal(type) {
@@ -1467,7 +1504,7 @@ function openCreateChannelModal(type) {
   });
 }
 
-$("settings-btn").addEventListener("click", async () => {
+async function openSettingsModal(initialTab = "profile", targetServer = null) {
   let inputs = [];
   let outputs = [];
   try {
@@ -1478,101 +1515,301 @@ $("settings-btn").addEventListener("click", async () => {
     // Permission not granted yet
   }
 
-  openModal(`
-    <h2 class="modal-title">Minha Conta & Áudio</h2>
-    <form id="settings-form">
-      <div class="form-group">
-        <label>NOME EXIBIDO</label>
-        <input type="text" id="set-display-name" value="${escapeHtml(state.user.display_name)}" required />
-      </div>
-      <div class="form-group">
-        <label>STATUS PERSONALIZADO</label>
-        <input type="text" id="set-custom-status" value="${escapeHtml(state.user.custom_status || "")}" placeholder="Jogando algo..." />
-      </div>
-      <div class="form-group">
-        <label>STATUS</label>
-        <select id="set-status">
-          <option value="online" ${state.user.status === "online" ? "selected" : ""}>Online</option>
-          <option value="idle" ${state.user.status === "idle" ? "selected" : ""}>Ausente</option>
-          <option value="dnd" ${state.user.status === "dnd" ? "selected" : ""}>Não Perturbe</option>
-          <option value="invisible" ${state.user.status === "invisible" ? "selected" : ""}>Invisível</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label>FOTO DE PERFIL</label>
-        <input type="file" id="set-avatar-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
-      </div>
-      <div class="form-group">
-        <label>MICROFONE (ENTRADA)</label>
-        <select id="set-audio-in">
-          <option value="">Padrão do sistema</option>
-          ${inputs.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${rtc.inputDeviceId === d.deviceId ? "selected" : ""}>${escapeHtml(d.label || "Microfone")}</option>`).join("")}
-        </select>
-      </div>
-      <div class="form-group">
-        <label>FONE / SAÍDA DE ÁUDIO</label>
-        <select id="set-audio-out">
-          <option value="">Padrão do sistema</option>
-          ${outputs.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${rtc.outputDeviceId === d.deviceId ? "selected" : ""}>${escapeHtml(d.label || "Saída de áudio")}</option>`).join("")}
-        </select>
-      </div>
-      <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
-        <input type="checkbox" id="set-ptt" ${state.pttEnabled ? "checked" : ""} />
-        <label for="set-ptt" style="margin:0;cursor:pointer">Ativar Push-to-Talk (Tecla: ${escapeHtml(state.pttKey)})</label>
-      </div>
-      <div class="modal-actions" style="justify-content:space-between">
-        <button type="button" class="btn-danger" id="logout-btn">Sair da Conta</button>
-        <div style="display:flex;gap:8px">
-          <button type="button" class="btn-ghost" id="cancel-set-btn">Cancelar</button>
-          <button type="submit" class="btn-blurple">Salvar</button>
-        </div>
-      </div>
-    </form>
-  `);
+  const srv =
+    targetServer ||
+    (state.viewMode === "server" ? state.servers.find((s) => s.id === state.activeServerId) : null);
+  let activeTab = initialTab === "server" && !srv ? "profile" : initialTab;
 
-  $("cancel-set-btn").addEventListener("click", closeModal);
-  $("logout-btn").addEventListener("click", () => {
-    leaveVoiceChannel();
-    setToken("");
-    state.user = null;
-    if (state.ws) state.ws.close();
-    closeModal();
-    bootstrap();
-  });
+  const renderSettingsModal = () => {
+    const isOwner = srv && srv.owner_id === state.user.id;
+    openModal(
+      `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <h2 class="modal-title" style="margin:0">Configurações do Sherex</h2>
+        <button type="button" id="close-settings-x" class="icon-btn" title="Fechar">✕</button>
+      </div>
+      <div class="settings-layout">
+        <nav class="settings-nav">
+          <button type="button" class="settings-tab-btn ${activeTab === "profile" ? "active" : ""}" data-stab="profile">👤 Meu Perfil</button>
+          <button type="button" class="settings-tab-btn ${activeTab === "voice" ? "active" : ""}" data-stab="voice">🎙️ Voz e Live</button>
+          <button type="button" class="settings-tab-btn ${activeTab === "chat" ? "active" : ""}" data-stab="chat">💬 Chat e Visual</button>
+          ${srv ? `<button type="button" class="settings-tab-btn ${activeTab === "server" ? "active" : ""}" data-stab="server">🛡️ Servidor</button>` : ""}
+          <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--divider)">
+            <button type="button" class="btn-danger btn-sm btn-full" id="logout-btn">Sair da Conta</button>
+          </div>
+        </nav>
+        <div class="settings-pane" id="settings-pane"></div>
+      </div>
+    `,
+      true
+    );
 
-  $("settings-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try {
-      const body = {
-        display_name: $("set-display-name").value.trim(),
-        custom_status: $("set-custom-status").value.trim(),
-        status: $("set-status").value,
-      };
-      const avatarFile = $("set-avatar-file").files?.[0];
-      if (avatarFile) {
-        const up = await api.uploadFile(avatarFile);
-        body.avatar_url = up.url;
-      }
-
-      const ptt = $("set-ptt").checked;
-      state.pttEnabled = ptt;
-      localStorage.setItem("sherex_ptt", ptt ? "1" : "0");
-      rtc.setPushToTalk(ptt);
-
-      await rtc.setInputDevice($("set-audio-in").value);
-      await rtc.setOutputDevice($("set-audio-out").value);
-
-      state.user = await api.updateMe(body);
+    $("close-settings-x").addEventListener("click", closeModal);
+    $("logout-btn").addEventListener("click", () => {
+      leaveVoiceChannel();
+      setToken("");
+      state.user = null;
+      if (state.ws) state.ws.close();
       closeModal();
-      renderUserPanel();
-      renderVoiceStage();
-      showToast("Configurações salvas!", "success");
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  });
-});
+      bootstrap();
+    });
+    $("modal-box").querySelectorAll("[data-stab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.stab;
+        renderSettingsModal();
+      });
+    });
 
-$("user-status-trigger").addEventListener("click", () => $("settings-btn").click());
+    const pane = $("settings-pane");
+    if (activeTab === "profile") {
+      pane.innerHTML = `
+        <form id="tab-profile-form">
+          <div class="form-group">
+            <label>NOME EXIBIDO</label>
+            <input type="text" id="set-display-name" value="${escapeHtml(state.user.display_name)}" required />
+          </div>
+          <div class="form-group">
+            <label>STATUS PERSONALIZADO</label>
+            <input type="text" id="set-custom-status" value="${escapeHtml(state.user.custom_status || "")}" placeholder="Jogando algo..." />
+          </div>
+          <div class="form-group">
+            <label>STATUS</label>
+            <select id="set-status">
+              <option value="online" ${state.user.status === "online" ? "selected" : ""}>Online</option>
+              <option value="idle" ${state.user.status === "idle" ? "selected" : ""}>Ausente</option>
+              <option value="dnd" ${state.user.status === "dnd" ? "selected" : ""}>Não Perturbe</option>
+              <option value="invisible" ${state.user.status === "invisible" ? "selected" : ""}>Invisível</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>COR DO AVATAR</label>
+            <input type="color" id="set-avatar-color" value="${escapeHtml(state.user.avatar_color || "#5865F2")}" style="height:38px;padding:2px" />
+          </div>
+          <div class="form-group">
+            <label>FOTO DE PERFIL (APAGA A ANTIGA AUTOMATICAMENTE)</label>
+            <input type="file" id="set-avatar-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
+          </div>
+          <div class="modal-actions">
+            <button type="submit" class="btn-blurple">Salvar Perfil</button>
+          </div>
+        </form>
+      `;
+      $("tab-profile-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          const body = {
+            display_name: $("set-display-name").value.trim(),
+            custom_status: $("set-custom-status").value.trim(),
+            status: $("set-status").value,
+            avatar_color: $("set-avatar-color").value,
+          };
+          const avatarFile = $("set-avatar-file").files?.[0];
+          if (avatarFile) {
+            const up = await api.uploadFile(avatarFile);
+            body.avatar_url = up.url;
+          }
+          state.user = await api.updateMe(body);
+          renderUserPanel();
+          showToast("Perfil atualizado!", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    } else if (activeTab === "voice") {
+      pane.innerHTML = `
+        <form id="tab-voice-form">
+          <div class="form-group">
+            <label>MICROFONE (ENTRADA)</label>
+            <select id="set-audio-in">
+              <option value="">Padrão do sistema</option>
+              ${inputs.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${rtc.inputDeviceId === d.deviceId ? "selected" : ""}>${escapeHtml(d.label || "Microfone")}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>FONE / SAÍDA DE ÁUDIO</label>
+            <select id="set-audio-out">
+              <option value="">Padrão do sistema</option>
+              ${outputs.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${rtc.outputDeviceId === d.deviceId ? "selected" : ""}>${escapeHtml(d.label || "Saída de áudio")}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>QUALIDADE PADRÃO DA LIVE</label>
+            <select id="set-live-quality">
+              ${Object.entries(SCREEN_QUALITY_PRESETS)
+                .map(
+                  ([k, v]) =>
+                    `<option value="${k}" ${state.liveQuality === k ? "selected" : ""}>${escapeHtml(v.label)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="set-ptt" ${state.pttEnabled ? "checked" : ""} />
+            <label for="set-ptt" style="margin:0;cursor:pointer">Ativar Push-to-Talk</label>
+            <button type="button" id="record-ptt-btn" class="btn-ghost btn-sm" style="margin-left:auto">Tecla: ${escapeHtml(state.pttKey)}</button>
+          </div>
+          <div class="modal-actions">
+            <button type="submit" class="btn-blurple">Salvar Voz e Live</button>
+          </div>
+        </form>
+      `;
+      $("record-ptt-btn").addEventListener("click", () => {
+        const btn = $("record-ptt-btn");
+        btn.textContent = "Pressione uma tecla...";
+        const onKey = (ev) => {
+          ev.preventDefault();
+          state.pttKey = ev.code;
+          localStorage.setItem("sherex_ptt_key", ev.code);
+          btn.textContent = `Tecla: ${ev.code}`;
+          window.removeEventListener("keydown", onKey);
+        };
+        window.addEventListener("keydown", onKey, { once: true });
+      });
+      $("tab-voice-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const ptt = $("set-ptt").checked;
+        state.pttEnabled = ptt;
+        localStorage.setItem("sherex_ptt", ptt ? "1" : "0");
+        rtc.setPushToTalk(ptt);
+
+        state.liveQuality = $("set-live-quality").value;
+        localStorage.setItem("sherex_live_quality", state.liveQuality);
+        rtc.screenQuality = state.liveQuality;
+
+        await rtc.setInputDevice($("set-audio-in").value);
+        await rtc.setOutputDevice($("set-audio-out").value);
+        renderVoiceStage();
+        showToast("Configurações de voz salvas!", "success");
+      });
+    } else if (activeTab === "chat") {
+      pane.innerHTML = `
+        <form id="tab-chat-form">
+          <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="set-compact-chat" ${state.compactChat ? "checked" : ""} />
+            <label for="set-compact-chat" style="margin:0;cursor:pointer">Modo compacto de mensagens no chat</label>
+          </div>
+          <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="set-sounds-enabled" ${state.soundsEnabled ? "checked" : ""} />
+            <label for="set-sounds-enabled" style="margin:0;cursor:pointer">Ativar sons de notificação e call</label>
+          </div>
+          <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
+            <input type="checkbox" id="set-show-members" ${state.showMembers ? "checked" : ""} />
+            <label for="set-show-members" style="margin:0;cursor:pointer">Mostrar barra de membros nos servidores</label>
+          </div>
+          <div class="modal-actions">
+            <button type="submit" class="btn-blurple">Aplicar Preferências</button>
+          </div>
+        </form>
+      `;
+      $("tab-chat-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        state.compactChat = $("set-compact-chat").checked;
+        state.soundsEnabled = $("set-sounds-enabled").checked;
+        state.showMembers = $("set-show-members").checked;
+        localStorage.setItem("sherex_compact", state.compactChat ? "1" : "0");
+        localStorage.setItem("sherex_sounds", state.soundsEnabled ? "1" : "0");
+        renderChatMessages(false);
+        renderMembersSidebar();
+        showToast("Preferências de chat aplicadas!", "success");
+      });
+    } else if (activeTab === "server" && srv) {
+      pane.innerHTML = `
+        <p class="modal-sub">Convite: <strong>${escapeHtml(srv.invite_code)}</strong>
+          <button type="button" class="btn-ghost btn-sm" id="copy-srv-inv-btn" style="margin-left:8px">Copiar</button>
+        </p>
+        ${
+          isOwner
+            ? `
+          <form id="srv-edit-form">
+            <div class="form-group">
+              <label>NOME DO SERVIDOR</label>
+              <input type="text" id="srv-edit-name" value="${escapeHtml(srv.name)}" required />
+            </div>
+            <div class="form-group">
+              <label>COR DO ÍCONE</label>
+              <input type="color" id="srv-edit-color" value="${escapeHtml(srv.icon_color || "#5865F2")}" style="height:38px;padding:2px" />
+            </div>
+            <div class="form-group">
+              <label>ÍCONE DO SERVIDOR (APAGA O ANTIGO AUTOMATICAMENTE)</label>
+              <input type="file" id="srv-icon-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
+            </div>
+            <button type="submit" class="btn-blurple btn-sm">Salvar Servidor</button>
+          </form>
+          <div style="margin:16px 0;border-top:1px solid var(--divider)"></div>
+          <label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:8px">GERENCIAR CANAIS</label>
+          <div id="manage-channels-list">
+            ${srv.channels
+              .map(
+                (c) => `
+              <div class="channel-manage-row" data-mch="${c.id}">
+                <span>${c.type === "voice" ? "🔊" : "#"}</span>
+                <input type="text" value="${escapeHtml(c.name)}" />
+                <button type="button" class="btn-ghost btn-sm" data-save-ch="${c.id}">Salvar</button>
+                <button type="button" class="btn-danger btn-sm" data-del-ch="${c.id}">✕</button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        `
+            : `<p style="color:var(--text-muted)">Apenas o dono do servidor pode alterar nome, ícone e canais.</p>`
+        }
+      `;
+      $("copy-srv-inv-btn").addEventListener("click", () => {
+        navigator.clipboard?.writeText(srv.invite_code);
+        showToast("Convite copiado!", "success");
+      });
+      if (isOwner) {
+        $("srv-edit-form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const body = {
+              name: $("srv-edit-name").value.trim(),
+              icon_color: $("srv-edit-color").value,
+            };
+            const file = $("srv-icon-file").files?.[0];
+            if (file) {
+              const up = await api.uploadFile(file);
+              body.icon_url = up.url;
+            }
+            await api.updateServer(srv.id, body);
+            state.servers = await api.getServers();
+            renderServerRail();
+            renderSidebar();
+            showToast("Servidor atualizado!", "success");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+        pane.querySelectorAll("[data-save-ch]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const row = btn.closest("[data-mch]");
+            const newName = row.querySelector("input").value.trim();
+            if (!newName) return;
+            await api.updateChannel(srv.id, btn.dataset.saveCh, newName);
+            state.servers = await api.getServers();
+            renderSidebar();
+            showToast("Canal renomeado!", "success");
+          });
+        });
+        pane.querySelectorAll("[data-del-ch]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            await api.deleteChannel(srv.id, btn.dataset.delCh);
+            state.servers = await api.getServers();
+            renderSidebar();
+            renderSettingsModal();
+            showToast("Canal excluído!", "info");
+          });
+        });
+      }
+    }
+  };
+
+  renderSettingsModal();
+}
+
+$("settings-btn").addEventListener("click", () => openSettingsModal("profile"));
+
+$("user-status-trigger").addEventListener("click", () => openSettingsModal("profile"));
 
 bootstrap();

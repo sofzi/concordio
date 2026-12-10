@@ -69,8 +69,15 @@ export const api = {
     apiRequest("/api/servers/join", { method: "POST", body: JSON.stringify({ invite_code }) }),
   createChannel: (serverId, name, type) =>
     apiRequest(`/api/servers/${serverId}/channels`, { method: "POST", body: JSON.stringify({ name, type }) }),
+  updateChannel: (serverId, channelId, name) =>
+    apiRequest(`/api/servers/${serverId}/channels/${channelId}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  deleteChannel: (serverId, channelId) =>
+    apiRequest(`/api/servers/${serverId}/channels/${channelId}`, { method: "DELETE" }),
 
   getChannelMessages: (channelId) => apiRequest(`/api/channels/${channelId}/messages`),
+  getPinnedMessages: (channelId) => apiRequest(`/api/channels/${channelId}/pins`),
+  togglePinMessage: (channelId, msgId) =>
+    apiRequest(`/api/channels/${channelId}/messages/${msgId}/pin`, { method: "POST" }),
   sendChannelMessage: (channelId, body) =>
     apiRequest(`/api/channels/${channelId}/messages`, { method: "POST", body: JSON.stringify(body) }),
   editChannelMessage: (channelId, msgId, content) =>

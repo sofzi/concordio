@@ -163,6 +163,7 @@ def init_db() -> None:
                 attachment_url TEXT DEFAULT '',
                 attachment_name TEXT DEFAULT '',
                 reply_to_id TEXT DEFAULT '',
+                is_pinned INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 edited_at TEXT DEFAULT '',
                 FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE,
@@ -180,6 +181,7 @@ def init_db() -> None:
                 attachment_url TEXT DEFAULT '',
                 attachment_name TEXT DEFAULT '',
                 reply_to_id TEXT DEFAULT '',
+                is_pinned INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 edited_at TEXT DEFAULT '',
                 FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -206,6 +208,7 @@ def init_db() -> None:
             "ALTER TABLE messages ADD COLUMN reply_to_id TEXT DEFAULT ''",
             "ALTER TABLE dm_messages ADD COLUMN reply_to_id TEXT DEFAULT ''",
             "ALTER TABLE dm_messages ADD COLUMN edited_at TEXT DEFAULT ''",
+            "ALTER TABLE messages ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
         ]
         for stmt in migrations:
             try:

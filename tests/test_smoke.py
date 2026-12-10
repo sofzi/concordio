@@ -138,10 +138,33 @@ class SherexSmokeTest(unittest.TestCase):
         hist = self.client.get(f"/api/channels/{ch['id']}/messages", headers=h_alice).json()
         self.assertEqual(hist[0]["content"], "Primeiro clip editado!")
 
+        # Pin & fetch pins
+        pinned = self.client.post(
+            f"/api/channels/{ch['id']}/messages/{msg_id}/pin", headers=h_alice
+        )
+        self.assertEqual(pinned.status_code, 200)
+        self.assertEqual(pinned.json()["is_pinned"], 1)
+        pins = self.client.get(f"/api/channels/{ch['id']}/pins", headers=h_bob).json()
+        self.assertEqual(len(pins), 1)
+
         deleted = self.client.delete(
             f"/api/channels/{ch['id']}/messages/{msg_id}", headers=h_bob
         )
         self.assertEqual(deleted.status_code, 200)
+
+        # Rename & delete channel (owner only)
+        ch_upd = self.client.patch(
+            f"/api/servers/{srv['id']}/channels/{ch['id']}",
+            json={"name": "melhores-clips"},
+            headers=h_alice,
+        )
+        self.assertEqual(ch_upd.status_code, 200)
+        self.assertEqual(ch_upd.json()["name"], "melhores-clips")
+
+        ch_del = self.client.delete(
+            f"/api/servers/{srv['id']}/channels/{ch['id']}", headers=h_alice
+        )
+        self.assertEqual(ch_del.status_code, 200)
 
         # Update server name (owner only)
         srv_upd = self.client.patch(
