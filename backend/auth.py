@@ -33,13 +33,15 @@ security = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using bcrypt."""
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    """Hash a plaintext password using bcrypt (safely capped at 72 UTF-8 bytes)."""
+    pw_bytes = password.encode("utf-8")[:72]
+    return bcrypt.hashpw(pw_bytes, bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str) -> bool:
     """Verify a plaintext password against a stored bcrypt hash."""
-    return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    pw_bytes = password.encode("utf-8")[:72]
+    return bcrypt.checkpw(pw_bytes, password_hash.encode("utf-8"))
 
 
 def create_access_token(user_id: str) -> str:

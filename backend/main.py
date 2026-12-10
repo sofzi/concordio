@@ -854,6 +854,10 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
     try:
         while True:
             data: Dict = await websocket.receive_json()
+            try:
+                rate_limiter.check(f"ws:{user_id}", max_hits=60, window_seconds=10)
+            except HTTPException:
+                continue
             ev_type = data.get("type")
 
             if ev_type == "typing":
