@@ -5,4 +5,5 @@ python-multipart>=0.0.12
 PyJWT>=2.9.0
 bcrypt>=4.2.0
 pydantic>=2.9.0
-pywebview>=5.3.0
+psycopg[binary]>=3.2.0
+pywebview>=5.3.0; sys_platform == "win32"

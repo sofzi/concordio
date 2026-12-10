@@ -116,5 +116,14 @@ class SherexSmokeTest(unittest.TestCase):
             self.assertEqual(len(ev2["participants"]), 0)
 
 
+    def test_postgres_sql_adapter(self) -> None:
+        sql = "INSERT OR IGNORE INTO server_members (server_id, user_id) VALUES (?, ?)"
+        adapted = db._adapt_sql_for_postgres(sql)
+        self.assertEqual(
+            adapted,
+            "INSERT INTO server_members (server_id, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

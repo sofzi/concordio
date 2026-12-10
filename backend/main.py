@@ -180,7 +180,7 @@ async def register(payload: RegisterRequest) -> dict:
 
     with db_session() as conn:
         existing = conn.execute(
-            "SELECT id FROM users WHERE username = ? OR email = ?",
+            "SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)",
             (username, email),
         ).fetchone()
         if existing:
@@ -220,8 +220,8 @@ async def login(payload: LoginRequest) -> dict:
     identifier = payload.login.strip()
     with db_session() as conn:
         row = conn.execute(
-            "SELECT * FROM users WHERE username = ? OR email = ?",
-            (identifier, identifier.lower()),
+            "SELECT * FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)",
+            (identifier, identifier),
         ).fetchone()
     if not row or not verify_password(payload.password, row["password_hash"]):
         raise HTTPException(
@@ -281,7 +281,7 @@ async def list_friends(current_user: dict = Depends(get_current_user)) -> dict:
             FROM friendships f
             JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END
             WHERE f.user_id = ? OR f.friend_id = ?
-            ORDER BY u.display_name COLLATE NOCASE
+            ORDER BY LOWER(u.display_name)
             """,
             (uid, uid, uid),
         ).fetchall()
@@ -308,7 +308,7 @@ async def send_friend_request(
 
     with db_session() as conn:
         target = conn.execute(
-            "SELECT * FROM users WHERE username = ?", (target_name,)
+            "SELECT * FROM users WHERE LOWER(username) = LOWER(?)", (target_name,)
         ).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="Usuário não encontrado.")

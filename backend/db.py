@@ -1,15 +1,79 @@
-"""SQLite database initialization and connection helpers for Sherex."""
+"""SQLite and PostgreSQL (Neon) database helpers for Sherex."""
 
 from contextlib import contextmanager
+import os
 from pathlib import Path
+import re
 import sqlite3
-from typing import Iterator
+from typing import Any, Iterator, Sequence
 
 DB_PATH = Path(__file__).resolve().parent.parent / "sherex.db"
 
 
-def get_connection() -> sqlite3.Connection:
-    """Create a configured SQLite connection with row factory and foreign keys."""
+def get_database_url() -> str:
+    """Return DATABASE_URL if configured (e.g. Neon PostgreSQL), else empty string."""
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://") :]
+    return url
+
+
+def _adapt_sql_for_postgres(sql: str) -> str:
+    """Translate SQLite-flavored SQL (? placeholders, INSERT OR IGNORE) to PostgreSQL."""
+    adapted = sql.replace("?", "%s")
+    adapted = re.sub(r"\bCOLLATE\s+NOCASE\b", "", adapted, flags=re.IGNORECASE)
+    if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", adapted, flags=re.IGNORECASE):
+        adapted = re.sub(
+            r"\bINSERT\s+OR\s+IGNORE\s+INTO\b",
+            "INSERT INTO",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+        adapted = adapted.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+    return adapted
+
+
+class _PgConnectionWrapper:
+    """Lightweight wrapper around psycopg connection matching sqlite3 usage."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> Any:
+        pg_sql = _adapt_sql_for_postgres(sql)
+        return self._conn.execute(pg_sql, params)
+
+    def executemany(self, sql: str, seq_of_params: Sequence[Sequence[Any]]) -> None:
+        pg_sql = _adapt_sql_for_postgres(sql)
+        with self._conn.cursor() as cur:
+            cur.executemany(pg_sql, seq_of_params)
+
+    def executescript(self, sql: str) -> None:
+        for stmt in sql.split(";"):
+            cleaned = stmt.strip()
+            if cleaned:
+                self._conn.execute(_adapt_sql_for_postgres(cleaned))
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def get_connection() -> Any:
+    """Create a configured PostgreSQL (if DATABASE_URL is set) or SQLite connection."""
+    db_url = get_database_url()
+    if db_url:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        conn = psycopg.connect(db_url, row_factory=dict_row)
+        return _PgConnectionWrapper(conn)
+
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -18,7 +82,7 @@ def get_connection() -> sqlite3.Connection:
 
 
 @contextmanager
-def db_session() -> Iterator[sqlite3.Connection]:
+def db_session() -> Iterator[Any]:
     """Context manager that commits on success and rolls back on error."""
     conn = get_connection()
     try:
@@ -38,9 +102,9 @@ def init_db() -> None:
             """
             CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
-                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                username TEXT NOT NULL UNIQUE,
                 display_name TEXT NOT NULL,
-                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                email TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 avatar_color TEXT NOT NULL DEFAULT '#5865F2',
                 avatar_url TEXT DEFAULT '',
