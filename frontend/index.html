@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#5865F2" />
+  <title>Concordio</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/discord.css" />
+</head>
+<body>
+  <!-- Auth Screen -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <img src="/static/icon.svg" alt="Concordio" class="auth-logo-img" />
+        <span>Concordio</span>
+      </div>
+      <h1 id="auth-title">Boas-vindas de volta!</h1>
+      <p id="auth-subtitle" class="auth-subtitle">Estamos muito animados em te ver novamente!</p>
+
+      <form id="auth-form" class="auth-form">
+        <div class="form-group">
+          <label for="auth-login-input" id="auth-login-label">E-MAIL OU NOME DE USUÁRIO</label>
+          <input type="text" id="auth-login-input" required autocomplete="username" />
+        </div>
+
+        <div class="form-group hidden" id="auth-email-group">
+          <label for="auth-email-input">E-MAIL</label>
+          <input type="email" id="auth-email-input" autocomplete="email" />
+        </div>
+
+        <div class="form-group hidden" id="auth-display-group">
+          <label for="auth-display-input">NOME EXIBIDO</label>
+          <input type="text" id="auth-display-input" placeholder="Como seus amigos vão te ver" />
+        </div>
+
+        <div class="form-group">
+          <label for="auth-password-input">SENHA</label>
+          <input type="password" id="auth-password-input" required autocomplete="current-password" />
+        </div>
+
+        <div id="auth-error" class="auth-error hidden"></div>
+
+        <button type="submit" id="auth-submit-btn" class="btn-blurple btn-full">Entrar</button>
+      </form>
+
+      <div class="auth-switch">
+        <span id="auth-switch-text">Precisando de uma conta?</span>
+        <button type="button" id="auth-switch-btn" class="link-btn">Registre-se</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Discord App Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- 1. Server Rail -->
+    <nav class="server-rail" aria-label="Servidores">
+      <div class="rail-item active" id="home-rail-btn" title="Mensagens Diretas e Amigos">
+        <div class="rail-pill"></div>
+        <button type="button" class="server-icon home-icon">
+          <svg width="28" height="20" viewBox="0 0 28 20" fill="currentColor">
+            <path d="M23.02 1.67A22.7 22.7 0 0 0 17.4 0c-.24.43-.52 1.01-.71 1.47a21 21 0 0 0-6.38 0C10.12 1.01 9.83.43 9.59 0a22.7 22.7 0 0 0-5.63 1.67C.4 6.95-.56 12.1-.08 17.18a22.9 22.9 0 0 0 6.91 3.47c.56-.75 1.05-1.55 1.48-2.39-.81-.3-1.59-.68-2.32-1.12.19-.14.38-.29.56-.44a16.3 16.3 0 0 0 13.74 0c.18.15.37.3.56.44-.73.44-1.51.82-2.32 1.12.43.84.92 1.64 1.48 2.39a22.8 22.8 0 0 0 6.91-3.47c.57-5.9-.97-11.01-4.8-15.51zM9.67 14.04c-1.35 0-2.46-1.23-2.46-2.74 0-1.51 1.09-2.74 2.46-2.74 1.38 0 2.48 1.24 2.46 2.74 0 1.51-1.09 2.74-2.46 2.74zm8.66 0c-1.35 0-2.46-1.23-2.46-2.74 0-1.51 1.09-2.74 2.46-2.74 1.38 0 2.48 1.24 2.46 2.74 0 1.51-1.08 2.74-2.46 2.74z"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="rail-divider"></div>
+      <div id="server-list" class="server-list"></div>
+
+      <div class="rail-item" title="Criar ou entrar em um servidor">
+        <button type="button" id="add-server-btn" class="server-icon action-icon">+</button>
+      </div>
+    </nav>
+
+    <!-- 2. Channel / DM Sidebar -->
+    <aside class="channels-sidebar">
+      <div class="sidebar-header" id="sidebar-header">
+        <span id="sidebar-title">Mensagens Diretas</span>
+        <button type="button" id="sidebar-action-btn" class="icon-btn hidden" title="Convidar amigos">+</button>
+      </div>
+
+      <div class="sidebar-scroll" id="sidebar-content"></div>
+
+      <!-- Active Voice Connection Bar -->
+      <div id="voice-status-bar" class="voice-status-bar hidden">
+        <div class="voice-status-top">
+          <div class="voice-status-info">
+            <span class="voice-connected-label">Voz conectada</span>
+            <span id="voice-channel-label" class="voice-channel-sub">Sala Geral</span>
+          </div>
+          <div class="voice-status-actions">
+            <button type="button" id="voice-screen-btn" class="icon-btn" title="Transmitir Tela">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <path d="M8 21h8M12 17v4" />
+              </svg>
+            </button>
+            <button type="button" id="voice-disconnect-btn" class="icon-btn danger" title="Desconectar">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 11.4 11.4 0 0 0 3.58.57 2 2 0 0 1 2 2v3.5a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3.5a2 2 0 0 1 2 1.72 11.4 11.4 0 0 0 .57 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
+                <line x1="23" y1="1" x2="1" y2="23"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- User Profile Bar -->
+      <div class="user-panel">
+        <div class="user-panel-profile" id="user-status-trigger" title="Alterar status">
+          <div class="avatar-wrap">
+            <div class="avatar" id="my-avatar">U</div>
+            <span class="status-dot online" id="my-status-dot"></span>
+          </div>
+          <div class="user-panel-names">
+            <div class="user-display-name" id="my-display-name">Usuário</div>
+            <div class="user-sub-name" id="my-username">@user</div>
+          </div>
+        </div>
+        <div class="user-panel-controls">
+          <button type="button" id="mic-btn" class="icon-btn" title="Silenciar microfone">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/>
+            </svg>
+          </button>
+          <button type="button" id="deafen-btn" class="icon-btn" title="Ensurdecer áudio">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h4v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h4c1.1 0 2-.9 2-2v-7a9 9 0 0 0-9-9z"/>
+            </svg>
+          </button>
+          <button type="button" id="settings-btn" class="icon-btn" title="Configurações de usuário">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M19.14 12.94a7.9 7.9 0 0 0 .06-.94c0-.32-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.4 7.4 0 0 0-1.62-.94l-.36-2.54a.49.49 0 0 0-.49-.42h-3.84a.49.49 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.74 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.38.3.6.22l2.39-.96c.5.4 1.04.71 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .44-.18.49-.42l.36-2.54c.58-.23 1.12-.54 1.62-.94l2.39.96c.22.08.48 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 3. Main Content Area -->
+    <main class="main-area">
+      <header class="main-header" id="main-header"></header>
+
+      <!-- Voice / Screen Share Stage (visible when in voice call) -->
+      <section id="voice-stage" class="voice-stage hidden">
+        <div class="voice-stage-header">
+          <span id="voice-stage-title">Canal de Voz</span>
+          <button type="button" id="toggle-voice-stage-btn" class="btn-ghost btn-sm">Minimizar</button>
+        </div>
+        <div id="voice-grid" class="voice-grid"></div>
+      </section>
+
+      <!-- Dynamic Body: Friends View OR Chat View -->
+      <div id="main-body" class="main-body"></div>
+    </main>
+
+    <!-- 4. Member List Sidebar (Server view) -->
+    <aside id="members-sidebar" class="members-sidebar hidden"></aside>
+  </div>
+
+  <!-- Modal Overlay -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div id="modal-box" class="modal-box"></div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Hidden audio elements container for WebRTC streams -->
+  <div id="rtc-audio-container" class="hidden"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

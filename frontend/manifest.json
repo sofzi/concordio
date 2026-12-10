@@ -1,0 +1,16 @@
+{
+  "name": "Concordio",
+  "short_name": "Concordio",
+  "description": "Seu espaço para conversar, jogar e transmitir tela com amigos.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1E1F22",
+  "theme_color": "#5865F2",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
