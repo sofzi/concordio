@@ -41,6 +41,7 @@ from backend.schemas import (
     ChannelUpdateRequest,
     FriendRequestCreate,
     LoginRequest,
+    MemberRoleUpdateRequest,
     MessageCreateRequest,
     MessageUpdateRequest,
     ProfileUpdateRequest,
@@ -662,6 +663,8 @@ async def send_dm_message(
             "display_name": current_user["display_name"],
             "avatar_color": current_user["avatar_color"],
             "avatar_url": current_user.get("avatar_url", ""),
+            "role_name": member["role_name"] if member else "",
+            "role_color": member["role_color"] if member else "",
         }
         attach_message_extras(conn, [msg], "dm_messages")
         prune_dm_messages(conn, current_user["id"], friend_id)
@@ -738,11 +741,12 @@ def build_server_payload(conn, server_row) -> dict:
     members = conn.execute(
         """
         SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_url,
-               u.status, u.custom_status, u.created_at, sm.role
+               u.status, u.custom_status, u.created_at,
+               sm.role, sm.role_name, sm.role_color
         FROM server_members sm
         JOIN users u ON u.id = sm.user_id
         WHERE sm.server_id = ?
-        ORDER BY u.display_name COLLATE NOCASE
+        ORDER BY LOWER(u.display_name)
         """,
         (server["id"],),
     ).fetchall()
@@ -939,7 +943,7 @@ async def get_channel_messages(
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         member = conn.execute(
-            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
             (ch["server_id"], current_user["id"]),
         ).fetchone()
         if not member:
@@ -947,14 +951,17 @@ async def get_channel_messages(
 
         rows = conn.execute(
             """
-            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url,
+                   COALESCE(sm.role_name, '') AS role_name,
+                   COALESCE(sm.role_color, '') AS role_color
             FROM messages m
             JOIN users u ON u.id = m.author_id
+            LEFT JOIN server_members sm ON sm.server_id = ? AND sm.user_id = m.author_id
             WHERE m.channel_id = ?
             ORDER BY m.created_at ASC
             LIMIT 150
             """,
-            (channel_id,),
+            (ch["server_id"], channel_id),
         ).fetchall()
         msgs = [dict(r) for r in rows]
         return attach_message_extras(conn, msgs, "messages")
@@ -980,7 +987,7 @@ async def send_channel_message(
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         member = conn.execute(
-            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
             (ch["server_id"], current_user["id"]),
         ).fetchone()
         if not member:
@@ -1021,6 +1028,8 @@ async def send_channel_message(
             "display_name": current_user["display_name"],
             "avatar_color": current_user["avatar_color"],
             "avatar_url": current_user.get("avatar_url", ""),
+            "role_name": member["role_name"] if member else "",
+            "role_color": member["role_color"] if member else "",
         }
         attach_message_extras(conn, [msg], "messages")
         prune_channel_messages(conn, channel_id)
@@ -1119,7 +1128,7 @@ async def get_pinned_messages(
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         member = conn.execute(
-            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
             (ch["server_id"], current_user["id"]),
         ).fetchone()
         if not member:
@@ -1150,7 +1159,7 @@ async def toggle_pin_message(
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         member = conn.execute(
-            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
             (ch["server_id"], current_user["id"]),
         ).fetchone()
         if not member:
@@ -1282,6 +1291,48 @@ async def update_server(
     return full
 
 
+@app.patch("/api/servers/{server_id}/members/{member_id}")
+async def update_member_role(
+    server_id: str,
+    member_id: str,
+    payload: MemberRoleUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    updates = {}
+    if payload.role is not None:
+        updates["role"] = payload.role
+    if payload.role_name is not None:
+        updates["role_name"] = payload.role_name.strip()
+    if payload.role_color is not None:
+        updates["role_color"] = (
+            validate_hex_color(payload.role_color, default="")
+            if payload.role_color.strip()
+            else ""
+        )
+
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode gerenciar cargos.")
+        if member_id == srv["owner_id"] and "role" in updates:
+            updates.pop("role")
+        if updates:
+            set_clause = ", ".join(f"{k} = ?" for k in updates)
+            values = list(updates.values()) + [server_id, member_id]
+            cur = conn.execute(
+                f"UPDATE server_members SET {set_clause} WHERE server_id = ? AND user_id = ?",
+                values,
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Membro não encontrado.")
+
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(
+        member_ids, {"type": "server_updated", "server_id": server_id}
+    )
+    return {"ok": True}
+
+
 # ---------- File Uploads ----------
 
 
@@ -1367,6 +1418,20 @@ async def upload_file(
 
 
 async def broadcast_voice_channel(channel_id: str, participants: List[dict]) -> None:
+    if channel_id.startswith("dm:"):
+        parts = channel_id.split(":")
+        if len(parts) == 3:
+            await manager.broadcast_to_users(
+                [parts[1], parts[2]],
+                {
+                    "type": "voice_channel_update",
+                    "server_id": None,
+                    "channel_id": channel_id,
+                    "participants": participants,
+                },
+            )
+        return
+
     with db_session() as conn:
         ch = conn.execute(
             "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
@@ -1443,21 +1508,29 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                 channel_id = data.get("channel_id")
                 if not channel_id:
                     continue
-                with db_session() as conn:
-                    ch = conn.execute(
-                        "SELECT server_id, type FROM channels WHERE id = ?",
-                        (channel_id,),
-                    ).fetchone()
-                    is_member = (
-                        ch
-                        and ch["type"] == "voice"
-                        and conn.execute(
-                            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
-                            (ch["server_id"], user_id),
+                if isinstance(channel_id, str) and channel_id.startswith("dm:"):
+                    parts = channel_id.split(":")
+                    if len(parts) != 3 or user_id not in (parts[1], parts[2]):
+                        continue
+                    peer_id = parts[2] if parts[1] == user_id else parts[1]
+                    if not are_friends(user_id, peer_id):
+                        continue
+                else:
+                    with db_session() as conn:
+                        ch = conn.execute(
+                            "SELECT server_id, type FROM channels WHERE id = ?",
+                            (channel_id,),
                         ).fetchone()
-                    )
-                if not is_member:
-                    continue
+                        is_member = (
+                            ch
+                            and ch["type"] == "voice"
+                            and conn.execute(
+                                "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+                                (ch["server_id"], user_id),
+                            ).fetchone()
+                        )
+                    if not is_member:
+                        continue
                 prev_ch, participants = manager.join_voice(
                     channel_id,
                     user,
@@ -1481,6 +1554,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                     muted=data.get("muted"),
                     deafened=data.get("deafened"),
                     screen_sharing=data.get("screen_sharing"),
+                    camera_on=data.get("camera_on"),
                     speaking=data.get("speaking"),
                 )
                 if ch_id:

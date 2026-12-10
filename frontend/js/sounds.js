@@ -50,4 +50,8 @@ export const sounds = {
   message() {
     playTone(784, 0.07, 0, "sine", 0.05);
   },
+  ring() {
+    playTone(659.25, 0.18, 0, "sine", 0.09);
+    playTone(783.99, 0.18, 0.2, "sine", 0.09);
+  },
 };

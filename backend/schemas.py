@@ -52,6 +52,12 @@ class ChannelUpdateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
 
 
+class MemberRoleUpdateRequest(BaseModel):
+    role: Optional[Literal["admin", "member"]] = None
+    role_name: Optional[str] = Field(None, max_length=32)
+    role_color: Optional[str] = Field(None, max_length=16)
+
+
 class MessageCreateRequest(BaseModel):
     content: str = Field("", max_length=4000)
     attachment_url: Optional[str] = Field("", max_length=300)

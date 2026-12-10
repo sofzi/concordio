@@ -175,13 +175,29 @@ class SherexSmokeTest(unittest.TestCase):
         self.assertEqual(srv_upd.status_code, 200)
         self.assertEqual(srv_upd.json()["name"], "Squad Pro")
 
-        # 5. WebSocket voice join/leave
+        # Update member role & color
+        role_upd = self.client.patch(
+            f"/api/servers/{srv['id']}/members/{bob_id}",
+            json={"role_name": "VIP", "role_color": "#EB459E"},
+            headers=h_alice,
+        )
+        self.assertEqual(role_upd.status_code, 200)
+
+        # 5. WebSocket voice join/leave (server voice & private DM call)
         voice_ch = next(c for c in srv["channels"] if c["type"] == "voice")
+        dm_voice_id = f"dm:{':'.join(sorted([alice_id, bob_id]))}"
         with self.client.websocket_connect(f"/ws?token={alice_token}") as ws:
             ws.send_json({"type": "voice_join", "channel_id": voice_ch["id"]})
             ev = ws.receive_json()
             self.assertEqual(ev["type"], "voice_channel_update")
             self.assertEqual(len(ev["participants"]), 1)
+            ws.send_json({"type": "voice_join", "channel_id": dm_voice_id})
+            ev_dm = ws.receive_json()
+            # First event may be leaving previous room or joining dm room; drain until dm room
+            if ev_dm["channel_id"] != dm_voice_id:
+                ev_dm = ws.receive_json()
+            self.assertEqual(ev_dm["channel_id"], dm_voice_id)
+            self.assertEqual(len(ev_dm["participants"]), 1)
             ws.send_json({"type": "voice_leave"})
             ev2 = ws.receive_json()
             self.assertEqual(len(ev2["participants"]), 0)

@@ -36,7 +36,9 @@ export async function apiRequest(path, options = {}) {
   }
   if (!res.ok) {
     const msg = (data && data.detail) || `Erro HTTP ${res.status}`;
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -65,6 +67,8 @@ export const api = {
     apiRequest("/api/servers", { method: "POST", body: JSON.stringify({ name, icon_color }) }),
   updateServer: (serverId, body) =>
     apiRequest(`/api/servers/${serverId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  updateMemberRole: (serverId, memberId, body) =>
+    apiRequest(`/api/servers/${serverId}/members/${memberId}`, { method: "PATCH", body: JSON.stringify(body) }),
   joinServer: (invite_code) =>
     apiRequest("/api/servers/join", { method: "POST", body: JSON.stringify({ invite_code }) }),
   createChannel: (serverId, name, type) =>

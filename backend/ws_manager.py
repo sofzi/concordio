@@ -86,6 +86,7 @@ class ConnectionManager:
             "muted": muted,
             "deafened": deafened,
             "screen_sharing": False,
+            "camera_on": False,
             "speaking": False,
         }
         self.voice_rooms[channel_id][user["id"]] = participant
@@ -109,7 +110,7 @@ class ConnectionManager:
         if not channel_id or user_id not in self.voice_rooms.get(channel_id, {}):
             return None, []
         participant = self.voice_rooms[channel_id][user_id]
-        for key in ("muted", "deafened", "screen_sharing", "speaking"):
+        for key in ("muted", "deafened", "screen_sharing", "camera_on", "speaking"):
             if key in updates and updates[key] is not None:
                 participant[key] = bool(updates[key])
         return channel_id, list(self.voice_rooms[channel_id].values())

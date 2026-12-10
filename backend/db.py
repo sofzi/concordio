@@ -139,6 +139,8 @@ def init_db() -> None:
                 server_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'member',
+                role_name TEXT NOT NULL DEFAULT '',
+                role_color TEXT NOT NULL DEFAULT '',
                 joined_at TEXT NOT NULL,
                 PRIMARY KEY(server_id, user_id),
                 FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE,
@@ -209,6 +211,8 @@ def init_db() -> None:
             "ALTER TABLE dm_messages ADD COLUMN reply_to_id TEXT DEFAULT ''",
             "ALTER TABLE dm_messages ADD COLUMN edited_at TEXT DEFAULT ''",
             "ALTER TABLE messages ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE server_members ADD COLUMN role_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE server_members ADD COLUMN role_color TEXT NOT NULL DEFAULT ''",
         ]
         for stmt in migrations:
             try:

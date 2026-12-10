@@ -30,6 +30,7 @@ const state = {
   compactChat: localStorage.getItem("sherex_compact") === "1",
   liveQuality: localStorage.getItem("sherex_live_quality") || "720p30",
   voiceChannelId: null,
+  dmVoiceParticipants: [],
   voiceStageMinimized: false,
   typingUsers: new Map(),
   ws: null,
@@ -96,11 +97,30 @@ function isMentioningMe(text = "") {
 function formatMessageText(text = "") {
   const escaped = escapeHtml(text);
   const myHandle = state.user ? state.user.username.toLowerCase() : "";
-  return escaped.replace(/(^|\s)(@[a-zA-Z0-9_.-]+)/g, (_, lead, tag) => {
+  const withLinks = escaped.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
+    return `<a class="chat-link" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
+  });
+  return withLinks.replace(/(^|\s)(@[a-zA-Z0-9_.-]+)/g, (_, lead, tag) => {
     const clean = tag.slice(1).toLowerCase();
     const isMe = clean === "everyone" || (myHandle && clean === myHandle);
     return `${lead}<span class="mention ${isMe ? "me" : ""}">${tag}</span>`;
   });
+}
+
+function saveNavState() {
+  localStorage.setItem(
+    "sherex_nav",
+    JSON.stringify({
+      viewMode: state.viewMode,
+      activeServerId: state.activeServerId,
+      activeChannelId: state.activeChannelId,
+      activeDmUserId: state.activeDmUserId,
+    })
+  );
+}
+
+function dmChannelIdFor(userA, userB) {
+  return `dm:${[userA, userB].sort().join(":")}`;
 }
 
 function avatarInner(u) {
@@ -342,6 +362,14 @@ async function handleWsEvent(data) {
     }
 
     case "voice_channel_update": {
+      if (data.channel_id && data.channel_id.startsWith("dm:")) {
+        if (state.voiceChannelId === data.channel_id) {
+          state.dmVoiceParticipants = data.participants;
+          rtc.syncParticipants(data.participants);
+          renderVoiceStage();
+        }
+        break;
+      }
       const srv = state.servers.find((s) => s.id === data.server_id);
       if (srv) {
         srv.voice_states = srv.voice_states || {};
@@ -357,6 +385,15 @@ async function handleWsEvent(data) {
 
     case "rtc_signal": {
       await rtc.handleSignal(data);
+      break;
+    }
+
+    case "dm_call_signal": {
+      if (data.action === "invite" && data.from_user) {
+        openIncomingCallModal(data.from_user);
+      } else if (data.action === "decline" && data.from_user) {
+        showToast(`${data.from_user.display_name} recusou a chamada.`, "info");
+      }
       break;
     }
   }
@@ -408,6 +445,13 @@ $("auth-form").addEventListener("submit", async (e) => {
 });
 
 async function bootstrap() {
+  const params = new URLSearchParams(location.search);
+  const inv = params.get("invite");
+  if (inv) {
+    localStorage.setItem("sherex_pending_invite", inv.trim().toUpperCase());
+    history.replaceState({}, "", location.pathname);
+  }
+
   const token = getToken();
   if (!token) {
     $("auth-screen").classList.remove("hidden");
@@ -417,10 +461,15 @@ async function bootstrap() {
   try {
     state.user = await api.me();
     await enterApp();
-  } catch {
-    setToken("");
-    $("auth-screen").classList.remove("hidden");
-    $("app-shell").classList.add("hidden");
+  } catch (err) {
+    if (err && err.status === 401) {
+      setToken("");
+      $("auth-screen").classList.remove("hidden");
+      $("app-shell").classList.add("hidden");
+    } else {
+      // Temporary network/wake error: retry instead of logging user out
+      setTimeout(bootstrap, 2500);
+    }
   }
 }
 
@@ -428,9 +477,53 @@ async function enterApp() {
   $("auth-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
 
+  const pendingInvite = localStorage.getItem("sherex_pending_invite");
+  if (pendingInvite) {
+    localStorage.removeItem("sherex_pending_invite");
+    try {
+      const joined = await api.joinServer(pendingInvite);
+      state.viewMode = "server";
+      state.activeServerId = joined.id;
+      const firstText = joined.channels.find((c) => c.type === "text");
+      state.activeChannelId = firstText ? firstText.id : null;
+      saveNavState();
+      showToast(`Você entrou em ${joined.name}!`, "success");
+    } catch {
+      // Ignore invalid invite
+    }
+  } else {
+    try {
+      const saved = JSON.parse(localStorage.getItem("sherex_nav") || "null");
+      if (saved) {
+        state.viewMode = saved.viewMode || "home";
+        state.activeServerId = saved.activeServerId || null;
+        state.activeChannelId = saved.activeChannelId || null;
+        state.activeDmUserId = saved.activeDmUserId || null;
+      }
+    } catch {
+      // Ignore corrupt nav cache
+    }
+  }
+
   const [servers, friendsData] = await Promise.all([api.getServers(), api.getFriends()]);
   state.servers = servers;
   state.friendsData = friendsData;
+
+  if (state.viewMode === "server" && state.activeChannelId) {
+    try {
+      state.messages = await api.getChannelMessages(state.activeChannelId);
+    } catch {
+      state.viewMode = "home";
+      state.activeServerId = null;
+      state.activeChannelId = null;
+    }
+  } else if (state.viewMode === "home" && state.activeDmUserId) {
+    try {
+      state.messages = await api.getDmMessages(state.activeDmUserId);
+    } catch {
+      state.activeDmUserId = null;
+    }
+  }
 
   connectWebSocket();
   renderAll();
@@ -472,6 +565,7 @@ $("home-rail-btn").addEventListener("click", () => {
   state.viewMode = "home";
   state.activeDmUserId = null;
   state.replyTo = null;
+  saveNavState();
   renderAll();
 });
 
@@ -488,6 +582,7 @@ async function selectServer(serverId) {
   } else {
     state.messages = [];
   }
+  saveNavState();
   renderAll();
 }
 
@@ -616,6 +711,7 @@ async function selectTextChannel(channelId) {
   state.replyTo = null;
   delete state.unreadChannels[channelId];
   state.messages = await api.getChannelMessages(channelId);
+  saveNavState();
   renderSidebar();
   renderMainHeader();
   renderMainBody();
@@ -627,6 +723,7 @@ async function openDm(friendId) {
   state.replyTo = null;
   delete state.unreadDms[friendId];
   state.messages = await api.getDmMessages(friendId);
+  saveNavState();
   renderAll();
 }
 
@@ -645,7 +742,12 @@ function renderUserPanel() {
   if (state.voiceChannelId) {
     voiceBar.classList.remove("hidden");
     const ch = findChannelById(state.voiceChannelId);
-    $("voice-channel-label").textContent = ch ? ch.name : "Canal de Voz";
+    $("voice-channel-label").textContent = state.voiceChannelId.startsWith("dm:")
+      ? "Chamada Privada"
+      : ch
+      ? ch.name
+      : "Canal de Voz";
+    $("voice-camera-btn")?.classList.toggle("active-green", Boolean(rtc.localCameraStream));
     $("voice-screen-btn").classList.toggle("active-green", Boolean(rtc.localScreenStream));
   } else {
     voiceBar.classList.add("hidden");
@@ -671,13 +773,11 @@ function renderMainHeader() {
           <span>${escapeHtml(friend ? friend.display_name : "DM")}</span>
         </div>
         <div>
-          <button type="button" class="btn-ghost btn-sm" id="dm-quick-voice-btn">🔊 Entrar em call</button>
+          <button type="button" class="btn-blurple btn-sm" id="dm-private-call-btn">📞 Ligar</button>
         </div>
       `;
-      $("dm-quick-voice-btn")?.addEventListener("click", () => {
-        const firstVoice = state.servers[0]?.channels.find((c) => c.type === "voice");
-        if (firstVoice) joinVoiceChannel(firstVoice.id);
-        else showToast("Crie um canal de voz em um servidor para iniciar uma call.", "info");
+      $("dm-private-call-btn")?.addEventListener("click", () => {
+        if (friend) startDmCall(friend);
       });
       return;
     }
@@ -723,8 +823,9 @@ function renderMainHeader() {
   `;
   $("open-pins-btn")?.addEventListener("click", () => openPinnedMessagesModal());
   $("copy-invite-header-btn")?.addEventListener("click", () => {
-    navigator.clipboard?.writeText(srv?.invite_code || "");
-    showToast(`Código copiado: ${srv?.invite_code}`, "success");
+    const invUrl = `${location.origin}/?invite=${srv?.invite_code || ""}`;
+    navigator.clipboard?.writeText(invUrl);
+    showToast(`Link de convite copiado: ${invUrl}`, "success");
   });
   $("toggle-members-btn")?.addEventListener("click", () => {
     state.showMembers = !state.showMembers;
@@ -755,7 +856,9 @@ function renderMembersSidebar() {
         <span class="status-dot ${m.effective_status}"></span>
       </div>
       <div style="min-width:0">
-        <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.display_name)}</div>
+        <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${m.role_color ? escapeHtml(m.role_color) : "inherit"}">
+          ${escapeHtml(m.display_name)}${m.role_name ? `<span class="role-badge">${escapeHtml(m.role_name)}</span>` : ""}
+        </div>
         ${m.custom_status ? `<div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.custom_status)}</div>` : ""}
       </div>
     </div>
@@ -806,6 +909,7 @@ function renderFriendsView(container) {
         $("add-friend-username").value = "";
         state.friendsData = await api.getFriends();
         renderSidebar();
+        renderMainHeader();
       } catch (err) {
         showToast(err.message, "error");
       }
@@ -864,6 +968,7 @@ function renderFriendsView(container) {
                        <button type="button" class="btn-ghost btn-sm" data-remove-friend="${u.id}">Recusar</button>`
                     : `<button type="button" class="btn-ghost btn-sm" data-remove-friend="${u.id}">Cancelar</button>`
                   : `<button type="button" class="icon-btn" data-open-dm="${u.id}" title="Mensagem">💬</button>
+                     <button type="button" class="icon-btn" data-call-friend="${u.id}" title="Ligar">📞</button>
                      <button type="button" class="icon-btn danger" data-remove-friend="${u.id}" title="Remover amigo">✕</button>`
               }
             </div>
@@ -877,6 +982,12 @@ function renderFriendsView(container) {
 
   container.querySelectorAll("[data-open-dm]").forEach((btn) => {
     btn.addEventListener("click", () => openDm(btn.dataset.openDm));
+  });
+  container.querySelectorAll("[data-call-friend]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const friend = state.friendsData.friends.find((f) => f.id === btn.dataset.callFriend);
+      if (friend) startDmCall(friend);
+    });
   });
   container.querySelectorAll("[data-accept-friend]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1099,7 +1210,7 @@ function renderChatMessages(scrollBottom = false) {
           <div class="msg-content-wrap">
             ${replyHtml}
             <div class="msg-header">
-              <span class="msg-author">${escapeHtml(m.display_name)}</span>
+              <span class="msg-author" style="${m.role_color ? `color:${escapeHtml(m.role_color)}` : ""}">${escapeHtml(m.display_name)}</span>
               <span class="msg-time">${formatTime(m.created_at)}</span>
               ${pinTag}
             </div>
@@ -1247,6 +1358,34 @@ function leaveVoiceChannel() {
   renderSidebar();
 }
 
+async function startDmCall(friend) {
+  const dmChId = dmChannelIdFor(state.user.id, friend.id);
+  wsSend({ type: "dm_call_signal", target_user_id: friend.id, action: "invite" });
+  showToast(`Chamando ${friend.display_name}...`, "info");
+  await joinVoiceChannel(dmChId);
+}
+
+function openIncomingCallModal(fromUser) {
+  if (state.soundsEnabled) sounds.ring();
+  openModal(`
+    <h2 class="modal-title">📞 Chamada Recebida</h2>
+    <p class="modal-sub"><strong>${escapeHtml(fromUser.display_name)}</strong> (@${escapeHtml(fromUser.username)}) está te ligando!</p>
+    <div class="modal-actions">
+      <button type="button" class="btn-danger" id="decline-dm-call-btn">Recusar</button>
+      <button type="button" class="btn-green" id="accept-dm-call-btn">Aceitar</button>
+    </div>
+  `);
+  $("decline-dm-call-btn").addEventListener("click", () => {
+    closeModal();
+    wsSend({ type: "dm_call_signal", target_user_id: fromUser.id, action: "decline" });
+  });
+  $("accept-dm-call-btn").addEventListener("click", async () => {
+    closeModal();
+    const dmChId = dmChannelIdFor(state.user.id, fromUser.id);
+    await joinVoiceChannel(dmChId);
+  });
+}
+
 function renderVoiceStage() {
   const stage = $("voice-stage");
   if (!state.voiceChannelId || state.voiceStageMinimized) {
@@ -1256,13 +1395,20 @@ function renderVoiceStage() {
   stage.classList.remove("hidden");
 
   const ch = findChannelById(state.voiceChannelId);
-  $("voice-stage-title").textContent = `🔊 ${ch ? ch.name : "Chamada de Voz"}${state.pttEnabled ? ` • PTT (${state.pttKey})` : ""}`;
+  const titleBase = state.voiceChannelId.startsWith("dm:")
+    ? "📞 Chamada Privada"
+    : `🔊 ${ch ? ch.name : "Chamada de Voz"}`;
+  $("voice-stage-title").textContent = `${titleBase}${state.pttEnabled ? ` • PTT (${state.pttKey})` : ""}`;
 
   let participants = [];
-  for (const srv of state.servers) {
-    if (srv.voice_states && srv.voice_states[state.voiceChannelId]) {
-      participants = srv.voice_states[state.voiceChannelId];
-      break;
+  if (state.voiceChannelId.startsWith("dm:")) {
+    participants = state.dmVoiceParticipants || [];
+  } else {
+    for (const srv of state.servers) {
+      if (srv.voice_states && srv.voice_states[state.voiceChannelId]) {
+        participants = srv.voice_states[state.voiceChannelId];
+        break;
+      }
     }
   }
 
@@ -1272,7 +1418,7 @@ function renderVoiceStage() {
   for (const scr of rtc.getScreenStreams()) {
     const owner = participants.find((p) => p.user_id === scr.userId);
     const tile = document.createElement("div");
-    tile.className = "voice-tile screen-tile";
+    tile.className = `voice-tile ${scr.kind === "camera" ? "" : "screen-tile"}`;
     const video = document.createElement("video");
     video.autoplay = true;
     video.playsInline = true;
@@ -1282,7 +1428,7 @@ function renderVoiceStage() {
 
     const label = document.createElement("div");
     label.className = "voice-tile-name";
-    label.textContent = `🖥️ Live de ${owner ? owner.display_name : "Usuário"}`;
+    label.textContent = `${scr.kind === "camera" ? "📷 Câmera" : "🖥️ Live"} de ${owner ? owner.display_name : "Usuário"}`;
     tile.appendChild(label);
 
     const actions = document.createElement("div");
@@ -1330,6 +1476,23 @@ $("toggle-voice-stage-btn").addEventListener("click", () => {
 });
 
 $("voice-disconnect-btn").addEventListener("click", leaveVoiceChannel);
+
+$("voice-camera-btn")?.addEventListener("click", async () => {
+  if (!state.voiceChannelId) return;
+  try {
+    if (rtc.localCameraStream) {
+      await rtc.stopCamera(true);
+      wsSend({ type: "voice_state", camera_on: false });
+    } else {
+      await rtc.startCamera();
+      wsSend({ type: "voice_state", camera_on: true });
+    }
+    renderUserPanel();
+    renderVoiceStage();
+  } catch {
+    showToast("Câmera indisponível ou permissão negada.", "error");
+  }
+});
 
 $("voice-screen-btn").addEventListener("click", async () => {
   if (!state.voiceChannelId) return;
@@ -1751,13 +1914,30 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
               )
               .join("")}
           </div>
+          <div style="margin:16px 0;border-top:1px solid var(--divider)"></div>
+          <label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:8px">CARGOS E CORES DE MEMBROS</label>
+          <div id="manage-roles-list">
+            ${srv.members
+              .map(
+                (m) => `
+              <div class="channel-manage-row" data-mrole="${m.id}">
+                <span style="min-width:85px;font-size:13px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.display_name)}</span>
+                <input type="text" placeholder="Cargo (ex: VIP)" value="${escapeHtml(m.role_name || "")}" />
+                <input type="color" value="${escapeHtml(m.role_color || "#F2F3F5")}" style="width:36px;height:28px;padding:1px" />
+                <button type="button" class="btn-ghost btn-sm" data-save-role="${m.id}">Salvar</button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
         `
             : `<p style="color:var(--text-muted)">Apenas o dono do servidor pode alterar nome, ícone e canais.</p>`
         }
       `;
       $("copy-srv-inv-btn").addEventListener("click", () => {
-        navigator.clipboard?.writeText(srv.invite_code);
-        showToast("Convite copiado!", "success");
+        const invUrl = `${location.origin}/?invite=${srv.invite_code}`;
+        navigator.clipboard?.writeText(invUrl);
+        showToast("Link de convite copiado!", "success");
       });
       if (isOwner) {
         $("srv-edit-form").addEventListener("submit", async (e) => {
@@ -1799,6 +1979,20 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
             renderSidebar();
             renderSettingsModal();
             showToast("Canal excluído!", "info");
+          });
+        });
+        pane.querySelectorAll("[data-save-role]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const row = btn.closest("[data-mrole]");
+            const roleName = row.querySelector('input[type="text"]').value.trim();
+            const roleColor = row.querySelector('input[type="color"]').value;
+            await api.updateMemberRole(srv.id, btn.dataset.saveRole, {
+              role_name: roleName,
+              role_color: roleColor,
+            });
+            state.servers = await api.getServers();
+            renderMembersSidebar();
+            showToast("Cargo e cor atualizados!", "success");
           });
         });
       }

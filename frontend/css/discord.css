@@ -1135,3 +1135,21 @@ button {
   color: var(--text-primary);
   font-size: 13px;
 }
+
+.chat-link {
+  color: #00A8FC;
+  text-decoration: none;
+  word-break: break-all;
+}
+.chat-link:hover {
+  text-decoration: underline;
+}
+
+.role-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  margin-left: 6px;
+}

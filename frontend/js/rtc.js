@@ -22,6 +22,7 @@ export class RtcManager {
     this.channelId = null;
     this.localAudioStream = null;
     this.localScreenStream = null;
+    this.localCameraStream = null;
     this.screenQuality = "720p30";
 
     this.muted = false;
@@ -117,6 +118,7 @@ export class RtcManager {
   leaveChannel() {
     this._stopVoiceActivityDetection();
     this.stopScreenShare(false);
+    this.stopCamera(false);
 
     for (const pc of this.peers.values()) {
       pc.close();
@@ -272,6 +274,44 @@ export class RtcManager {
     this.onScreenStreamsChanged();
   }
 
+  async startCamera() {
+    if (!this.channelId) return false;
+    if (this.localCameraStream) return true;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      audio: false,
+    });
+    this.localCameraStream = stream;
+    const track = stream.getVideoTracks()[0];
+    if (track) {
+      track.onended = () => this.stopCamera(true);
+    }
+    for (const [peerId, pc] of this.peers.entries()) {
+      stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+      await this._createAndSendOffer(peerId, pc);
+    }
+    this.onScreenStreamsChanged();
+    return true;
+  }
+
+  async stopCamera(renegotiate = true) {
+    if (!this.localCameraStream) return;
+    const tracks = this.localCameraStream.getTracks();
+    for (const [peerId, pc] of this.peers.entries()) {
+      for (const sender of pc.getSenders()) {
+        if (sender.track && tracks.includes(sender.track)) {
+          pc.removeTrack(sender);
+        }
+      }
+      if (renegotiate) {
+        await this._createAndSendOffer(peerId, pc);
+      }
+    }
+    tracks.forEach((t) => t.stop());
+    this.localCameraStream = null;
+    this.onScreenStreamsChanged();
+  }
+
   syncParticipants(participants) {
     if (!this.channelId) return;
     const activeIds = new Set(participants.map((p) => p.user_id));
@@ -314,11 +354,14 @@ export class RtcManager {
   getScreenStreams() {
     const list = [];
     if (this.localScreenStream) {
-      list.push({ userId: this.myUserId, stream: this.localScreenStream, isLocal: true });
+      list.push({ userId: this.myUserId, stream: this.localScreenStream, isLocal: true, kind: "screen" });
+    }
+    if (this.localCameraStream) {
+      list.push({ userId: this.myUserId, stream: this.localCameraStream, isLocal: true, kind: "camera" });
     }
     for (const [peerId, stream] of this.remoteStreams.entries()) {
       if (stream.getVideoTracks().length > 0) {
-        list.push({ userId: peerId, stream, isLocal: false });
+        list.push({ userId: peerId, stream, isLocal: false, kind: "video" });
       }
     }
     return list;
@@ -343,6 +386,9 @@ export class RtcManager {
       }
     }
 
+    if (this.localCameraStream) {
+      this.localCameraStream.getTracks().forEach((t) => pc.addTrack(t, this.localCameraStream));
+    }
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
         this.sendSignal(peerId, "ice", ev.candidate);
