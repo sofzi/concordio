@@ -1,0 +1,884 @@
+"""FastAPI application, REST endpoints, and WebSocket hub for Concordio."""
+
+from datetime import datetime, timezone
+from pathlib import Path
+import secrets
+import shutil
+from typing import Dict, List, Set
+import uuid
+
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    HTTPException,
+    Query,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from backend.auth import (
+    create_access_token,
+    decode_token,
+    get_current_user,
+    get_user_by_id,
+    hash_password,
+    verify_password,
+)
+from backend.db import db_session, init_db
+from backend.schemas import (
+    ChannelCreateRequest,
+    FriendRequestCreate,
+    LoginRequest,
+    MessageCreateRequest,
+    ProfileUpdateRequest,
+    RegisterRequest,
+    ServerCreateRequest,
+    ServerJoinRequest,
+)
+from backend.ws_manager import manager
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = BASE_DIR / "frontend"
+UPLOADS_DIR = BASE_DIR / "uploads"
+
+AVATAR_PALETTE = [
+    "#5865F2",
+    "#23A55A",
+    "#F0B232",
+    "#EB459E",
+    "#F23F43",
+    "#00A8FC",
+]
+
+app = FastAPI(title="Concordio", version="1.0.0")
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def effective_status(user_row: dict) -> str:
+    """Return user's visible status based on WebSocket connectivity and preference."""
+    if not manager.is_online(user_row["id"]) or user_row.get("status") == "invisible":
+        return "offline"
+    return user_row.get("status") or "online"
+
+
+def serialize_user(row: dict) -> dict:
+    data = dict(row)
+    data.pop("password_hash", None)
+    data["is_online"] = effective_status(row) != "offline"
+    data["effective_status"] = effective_status(row)
+    return data
+
+
+def get_server_member_ids(server_id: str) -> List[str]:
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT user_id FROM server_members WHERE server_id = ?",
+            (server_id,),
+        ).fetchall()
+    return [r["user_id"] for r in rows]
+
+
+def get_related_user_ids(user_id: str) -> Set[str]:
+    """Return all user IDs sharing a server or friendship with user_id."""
+    with db_session() as conn:
+        server_peers = conn.execute(
+            """
+            SELECT DISTINCT sm2.user_id
+            FROM server_members sm1
+            JOIN server_members sm2 ON sm1.server_id = sm2.server_id
+            WHERE sm1.user_id = ?
+            """,
+            (user_id,),
+        ).fetchall()
+        friend_peers = conn.execute(
+            """
+            SELECT CASE WHEN user_id = ? THEN friend_id ELSE user_id END AS peer_id
+            FROM friendships
+            WHERE user_id = ? OR friend_id = ?
+            """,
+            (user_id, user_id, user_id),
+        ).fetchall()
+    peers = {r["user_id"] for r in server_peers}
+    peers.update(r["peer_id"] for r in friend_peers)
+    peers.discard(user_id)
+    return peers
+
+
+def ensure_default_hub_and_join(conn, user_id: str) -> None:
+    """Create a starter Concordio server on first user and auto-join new users."""
+    hub = conn.execute(
+        "SELECT id FROM servers WHERE invite_code = 'CONCORDIO'"
+    ).fetchone()
+    now = utc_now()
+    if not hub:
+        server_id = str(uuid.uuid4())
+        conn.execute(
+            """
+            INSERT INTO servers (id, name, icon_color, owner_id, invite_code, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (server_id, "Concordio Hub", "#5865F2", user_id, "CONCORDIO", now),
+        )
+        conn.execute(
+            """
+            INSERT INTO server_members (server_id, user_id, role, joined_at)
+            VALUES (?, ?, 'owner', ?)
+            """,
+            (server_id, user_id, now),
+        )
+        default_channels = [
+            (str(uuid.uuid4()), server_id, "geral", "text", 0, now),
+            (str(uuid.uuid4()), server_id, "memes-e-midia", "text", 1, now),
+            (str(uuid.uuid4()), server_id, "jogos", "text", 2, now),
+            (str(uuid.uuid4()), server_id, "Sala Geral", "voice", 3, now),
+            (str(uuid.uuid4()), server_id, "Jogatina", "voice", 4, now),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO channels (id, server_id, name, type, position, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            default_channels,
+        )
+    else:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO server_members (server_id, user_id, role, joined_at)
+            VALUES (?, ?, 'member', ?)
+            """,
+            (hub["id"], user_id, now),
+        )
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    init_db()
+
+
+# ---------- Auth Routes ----------
+
+
+@app.post("/api/auth/register")
+async def register(payload: RegisterRequest) -> dict:
+    username = payload.username.strip()
+    email = payload.email.strip().lower()
+    display_name = (payload.display_name or username).strip()
+
+    if " " in username:
+        raise HTTPException(
+            status_code=400, detail="O nome de usuário não pode conter espaços."
+        )
+
+    with db_session() as conn:
+        existing = conn.execute(
+            "SELECT id FROM users WHERE username = ? OR email = ?",
+            (username, email),
+        ).fetchone()
+        if existing:
+            raise HTTPException(
+                status_code=409, detail="Usuário ou e-mail já cadastrado."
+            )
+
+        user_id = str(uuid.uuid4())
+        color = AVATAR_PALETTE[hash(username) % len(AVATAR_PALETTE)]
+        now = utc_now()
+        conn.execute(
+            """
+            INSERT INTO users (
+                id, username, display_name, email, password_hash,
+                avatar_color, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'online', ?)
+            """,
+            (
+                user_id,
+                username,
+                display_name,
+                email,
+                hash_password(payload.password),
+                color,
+                now,
+            ),
+        )
+        ensure_default_hub_and_join(conn, user_id)
+
+    user = get_user_by_id(user_id)
+    token = create_access_token(user_id)
+    return {"token": token, "user": serialize_user(user)}
+
+
+@app.post("/api/auth/login")
+async def login(payload: LoginRequest) -> dict:
+    identifier = payload.login.strip()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE username = ? OR email = ?",
+            (identifier, identifier.lower()),
+        ).fetchone()
+    if not row or not verify_password(payload.password, row["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Usuário/e-mail ou senha incorretos.",
+        )
+    token = create_access_token(row["id"])
+    return {"token": token, "user": serialize_user(dict(row))}
+
+
+@app.get("/api/auth/me")
+async def get_me(current_user: dict = Depends(get_current_user)) -> dict:
+    return serialize_user(current_user)
+
+
+@app.patch("/api/auth/me")
+async def update_me(
+    payload: ProfileUpdateRequest, current_user: dict = Depends(get_current_user)
+) -> dict:
+    updates = {}
+    if payload.display_name is not None:
+        updates["display_name"] = payload.display_name.strip()
+    if payload.status is not None:
+        updates["status"] = payload.status
+    if payload.custom_status is not None:
+        updates["custom_status"] = payload.custom_status.strip()
+    if payload.avatar_color is not None:
+        updates["avatar_color"] = payload.avatar_color
+
+    if updates:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        values = list(updates.values()) + [current_user["id"]]
+        with db_session() as conn:
+            conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", values)
+
+    updated = serialize_user(get_user_by_id(current_user["id"]))
+    peers = get_related_user_ids(current_user["id"])
+    peers.add(current_user["id"])
+    await manager.broadcast_to_users(
+        peers, {"type": "presence_update", "user": updated}
+    )
+    return updated
+
+
+# ---------- Friends & DMs Routes ----------
+
+
+@app.get("/api/friends")
+async def list_friends(current_user: dict = Depends(get_current_user)) -> dict:
+    uid = current_user["id"]
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT f.id AS friendship_id, f.user_id, f.friend_id, f.status AS rel_status,
+                   u.id, u.username, u.display_name, u.avatar_color, u.avatar_url,
+                   u.status, u.custom_status, u.created_at
+            FROM friendships f
+            JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END
+            WHERE f.user_id = ? OR f.friend_id = ?
+            ORDER BY u.display_name COLLATE NOCASE
+            """,
+            (uid, uid, uid),
+        ).fetchall()
+
+    friends, incoming, outgoing = [], [], []
+    for row in rows:
+        item = serialize_user(dict(row))
+        if row["rel_status"] == "accepted":
+            friends.append(item)
+        elif row["friend_id"] == uid:
+            incoming.append(item)
+        else:
+            outgoing.append(item)
+
+    return {"friends": friends, "incoming": incoming, "outgoing": outgoing}
+
+
+@app.post("/api/friends/request")
+async def send_friend_request(
+    payload: FriendRequestCreate, current_user: dict = Depends(get_current_user)
+) -> dict:
+    target_name = payload.username.strip()
+    uid = current_user["id"]
+
+    with db_session() as conn:
+        target = conn.execute(
+            "SELECT * FROM users WHERE username = ?", (target_name,)
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+        if target["id"] == uid:
+            raise HTTPException(
+                status_code=400, detail="Você não pode adicionar a si mesmo."
+            )
+
+        existing = conn.execute(
+            """
+            SELECT * FROM friendships
+            WHERE (user_id = ? AND friend_id = ?)
+               OR (user_id = ? AND friend_id = ?)
+            """,
+            (uid, target["id"], target["id"], uid),
+        ).fetchone()
+
+        if existing:
+            if existing["status"] == "accepted":
+                raise HTTPException(status_code=409, detail="Vocês já são amigos.")
+            if existing["user_id"] == target["id"]:
+                conn.execute(
+                    "UPDATE friendships SET status = 'accepted' WHERE id = ?",
+                    (existing["id"],),
+                )
+                status_out = "accepted"
+            else:
+                raise HTTPException(
+                    status_code=409, detail="Solicitação de amizade já enviada."
+                )
+        else:
+            conn.execute(
+                """
+                INSERT INTO friendships (id, user_id, friend_id, status, created_at)
+                VALUES (?, ?, ?, 'pending', ?)
+                """,
+                (str(uuid.uuid4()), uid, target["id"], utc_now()),
+            )
+            status_out = "pending"
+
+    await manager.broadcast_to_users(
+        [uid, target["id"]], {"type": "friends_updated"}
+    )
+    return {"status": status_out, "target": serialize_user(dict(target))}
+
+
+@app.post("/api/friends/{friend_id}/accept")
+async def accept_friend(
+    friend_id: str, current_user: dict = Depends(get_current_user)
+) -> dict:
+    uid = current_user["id"]
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            UPDATE friendships SET status = 'accepted'
+            WHERE user_id = ? AND friend_id = ? AND status = 'pending'
+            """,
+            (friend_id, uid),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+    await manager.broadcast_to_users([uid, friend_id], {"type": "friends_updated"})
+    return {"ok": True}
+
+
+@app.delete("/api/friends/{friend_id}")
+async def remove_friend(
+    friend_id: str, current_user: dict = Depends(get_current_user)
+) -> dict:
+    uid = current_user["id"]
+    with db_session() as conn:
+        conn.execute(
+            """
+            DELETE FROM friendships
+            WHERE (user_id = ? AND friend_id = ?)
+               OR (user_id = ? AND friend_id = ?)
+            """,
+            (uid, friend_id, friend_id, uid),
+        )
+    await manager.broadcast_to_users([uid, friend_id], {"type": "friends_updated"})
+    return {"ok": True}
+
+
+@app.get("/api/dms/{friend_id}/messages")
+async def get_dm_messages(
+    friend_id: str, current_user: dict = Depends(get_current_user)
+) -> List[dict]:
+    uid = current_user["id"]
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+            FROM dm_messages m
+            JOIN users u ON u.id = m.sender_id
+            WHERE (m.sender_id = ? AND m.receiver_id = ?)
+               OR (m.sender_id = ? AND m.receiver_id = ?)
+            ORDER BY m.created_at ASC
+            LIMIT 150
+            """,
+            (uid, friend_id, friend_id, uid),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/dms/{friend_id}/messages")
+async def send_dm_message(
+    friend_id: str,
+    payload: MessageCreateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    content = payload.content.strip()
+    if not content and not payload.attachment_url:
+        raise HTTPException(status_code=400, detail="Mensagem vazia.")
+
+    msg_id = str(uuid.uuid4())
+    now = utc_now()
+    with db_session() as conn:
+        target = conn.execute(
+            "SELECT id FROM users WHERE id = ?", (friend_id,)
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+        conn.execute(
+            """
+            INSERT INTO dm_messages (
+                id, sender_id, receiver_id, content, attachment_url, attachment_name, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                msg_id,
+                current_user["id"],
+                friend_id,
+                content,
+                payload.attachment_url or "",
+                payload.attachment_name or "",
+                now,
+            ),
+        )
+
+    msg = {
+        "id": msg_id,
+        "sender_id": current_user["id"],
+        "receiver_id": friend_id,
+        "content": content,
+        "attachment_url": payload.attachment_url or "",
+        "attachment_name": payload.attachment_name or "",
+        "created_at": now,
+        "username": current_user["username"],
+        "display_name": current_user["display_name"],
+        "avatar_color": current_user["avatar_color"],
+        "avatar_url": current_user.get("avatar_url", ""),
+    }
+    await manager.broadcast_to_users(
+        [current_user["id"], friend_id], {"type": "dm_message", "message": msg}
+    )
+    return msg
+
+
+# ---------- Servers & Channels Routes ----------
+
+
+def build_server_payload(conn, server_row) -> dict:
+    server = dict(server_row)
+    channels = conn.execute(
+        "SELECT * FROM channels WHERE server_id = ? ORDER BY position ASC, created_at ASC",
+        (server["id"],),
+    ).fetchall()
+    members = conn.execute(
+        """
+        SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_url,
+               u.status, u.custom_status, u.created_at, sm.role
+        FROM server_members sm
+        JOIN users u ON u.id = sm.user_id
+        WHERE sm.server_id = ?
+        ORDER BY u.display_name COLLATE NOCASE
+        """,
+        (server["id"],),
+    ).fetchall()
+    channel_list = [dict(c) for c in channels]
+    voice_map = manager.get_voice_map(c["id"] for c in channel_list if c["type"] == "voice")
+    server["channels"] = channel_list
+    server["members"] = [serialize_user(dict(m)) for m in members]
+    server["voice_states"] = voice_map
+    return server
+
+
+@app.get("/api/servers")
+async def list_servers(current_user: dict = Depends(get_current_user)) -> List[dict]:
+    with db_session() as conn:
+        servers = conn.execute(
+            """
+            SELECT s.* FROM servers s
+            JOIN server_members sm ON sm.server_id = s.id
+            WHERE sm.user_id = ?
+            ORDER BY s.created_at ASC
+            """,
+            (current_user["id"],),
+        ).fetchall()
+        return [build_server_payload(conn, s) for s in servers]
+
+
+@app.post("/api/servers")
+async def create_server(
+    payload: ServerCreateRequest, current_user: dict = Depends(get_current_user)
+) -> dict:
+    server_id = str(uuid.uuid4())
+    invite_code = secrets.token_urlsafe(5).upper().replace("-", "").replace("_", "")[:8]
+    now = utc_now()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO servers (id, name, icon_color, owner_id, invite_code, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                server_id,
+                payload.name.strip(),
+                payload.icon_color or "#5865F2",
+                current_user["id"],
+                invite_code,
+                now,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO server_members (server_id, user_id, role, joined_at)
+            VALUES (?, ?, 'owner', ?)
+            """,
+            (server_id, current_user["id"], now),
+        )
+        conn.executemany(
+            """
+            INSERT INTO channels (id, server_id, name, type, position, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (str(uuid.uuid4()), server_id, "geral", "text", 0, now),
+                (str(uuid.uuid4()), server_id, "Geral", "voice", 1, now),
+            ],
+        )
+        srv = conn.execute("SELECT * FROM servers WHERE id = ?", (server_id,)).fetchone()
+        return build_server_payload(conn, srv)
+
+
+@app.post("/api/servers/join")
+async def join_server(
+    payload: ServerJoinRequest, current_user: dict = Depends(get_current_user)
+) -> dict:
+    code = payload.invite_code.strip().upper()
+    with db_session() as conn:
+        srv = conn.execute(
+            "SELECT * FROM servers WHERE UPPER(invite_code) = ?", (code,)
+        ).fetchone()
+        if not srv:
+            raise HTTPException(status_code=404, detail="Código de convite inválido.")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO server_members (server_id, user_id, role, joined_at)
+            VALUES (?, ?, 'member', ?)
+            """,
+            (srv["id"], current_user["id"], utc_now()),
+        )
+        full_server = build_server_payload(conn, srv)
+
+    member_ids = get_server_member_ids(srv["id"])
+    await manager.broadcast_to_users(
+        member_ids, {"type": "server_updated", "server_id": srv["id"]}
+    )
+    return full_server
+
+
+@app.post("/api/servers/{server_id}/channels")
+async def create_channel(
+    server_id: str,
+    payload: ChannelCreateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    name = payload.name.strip()
+    if payload.type == "text":
+        name = name.lower().replace(" ", "-")
+
+    with db_session() as conn:
+        member = conn.execute(
+            "SELECT role FROM server_members WHERE server_id = ? AND user_id = ?",
+            (server_id, current_user["id"]),
+        ).fetchone()
+        if not member:
+            raise HTTPException(status_code=403, detail="Você não pertence a este servidor.")
+        max_pos = conn.execute(
+            "SELECT COALESCE(MAX(position), -1) AS mp FROM channels WHERE server_id = ?",
+            (server_id,),
+        ).fetchone()["mp"]
+        ch_id = str(uuid.uuid4())
+        now = utc_now()
+        conn.execute(
+            """
+            INSERT INTO channels (id, server_id, name, type, position, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (ch_id, server_id, name, payload.type, max_pos + 1, now),
+        )
+        channel = dict(
+            conn.execute("SELECT * FROM channels WHERE id = ?", (ch_id,)).fetchone()
+        )
+
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(
+        member_ids, {"type": "server_updated", "server_id": server_id}
+    )
+    return channel
+
+
+@app.get("/api/channels/{channel_id}/messages")
+async def get_channel_messages(
+    channel_id: str, current_user: dict = Depends(get_current_user)
+) -> List[dict]:
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        member = conn.execute(
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            (ch["server_id"], current_user["id"]),
+        ).fetchone()
+        if not member:
+            raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+
+        rows = conn.execute(
+            """
+            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+            FROM messages m
+            JOIN users u ON u.id = m.author_id
+            WHERE m.channel_id = ?
+            ORDER BY m.created_at ASC
+            LIMIT 150
+            """,
+            (channel_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/channels/{channel_id}/messages")
+async def send_channel_message(
+    channel_id: str,
+    payload: MessageCreateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    content = payload.content.strip()
+    if not content and not payload.attachment_url:
+        raise HTTPException(status_code=400, detail="Mensagem vazia.")
+
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        member = conn.execute(
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            (ch["server_id"], current_user["id"]),
+        ).fetchone()
+        if not member:
+            raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+
+        msg_id = str(uuid.uuid4())
+        now = utc_now()
+        conn.execute(
+            """
+            INSERT INTO messages (
+                id, channel_id, author_id, content, attachment_url, attachment_name, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                msg_id,
+                channel_id,
+                current_user["id"],
+                content,
+                payload.attachment_url or "",
+                payload.attachment_name or "",
+                now,
+            ),
+        )
+
+    msg = {
+        "id": msg_id,
+        "channel_id": channel_id,
+        "server_id": ch["server_id"],
+        "author_id": current_user["id"],
+        "content": content,
+        "attachment_url": payload.attachment_url or "",
+        "attachment_name": payload.attachment_name or "",
+        "created_at": now,
+        "username": current_user["username"],
+        "display_name": current_user["display_name"],
+        "avatar_color": current_user["avatar_color"],
+        "avatar_url": current_user.get("avatar_url", ""),
+    }
+    member_ids = get_server_member_ids(ch["server_id"])
+    await manager.broadcast_to_users(
+        member_ids, {"type": "channel_message", "message": msg}
+    )
+    return msg
+
+
+# ---------- File Uploads ----------
+
+
+@app.post("/api/upload")
+async def upload_file(
+    file: UploadFile = File(...), current_user: dict = Depends(get_current_user)
+) -> dict:
+    safe_name = Path(file.filename or "arquivo").name
+    unique_name = f"{uuid.uuid4().hex[:10]}_{safe_name}"
+    dest = UPLOADS_DIR / unique_name
+    with dest.open("wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    return {"url": f"/uploads/{unique_name}", "name": safe_name}
+
+
+# ---------- WebSocket Hub ----------
+
+
+async def broadcast_voice_channel(channel_id: str, participants: List[dict]) -> None:
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+    if not ch:
+        return
+    member_ids = get_server_member_ids(ch["server_id"])
+    await manager.broadcast_to_users(
+        member_ids,
+        {
+            "type": "voice_channel_update",
+            "server_id": ch["server_id"],
+            "channel_id": channel_id,
+            "participants": participants,
+        },
+    )
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> None:
+    user_id = decode_token(token)
+    user = get_user_by_id(user_id) if user_id else None
+    if not user:
+        await websocket.close(code=4001)
+        return
+
+    became_online = await manager.connect(user_id, websocket)
+    if became_online:
+        peers = get_related_user_ids(user_id)
+        await manager.broadcast_to_users(
+            peers, {"type": "presence_update", "user": serialize_user(user)}
+        )
+
+    try:
+        while True:
+            data: Dict = await websocket.receive_json()
+            ev_type = data.get("type")
+
+            if ev_type == "typing":
+                channel_id = data.get("channel_id")
+                dm_user_id = data.get("dm_user_id")
+                payload = {
+                    "type": "typing",
+                    "user_id": user_id,
+                    "display_name": user["display_name"],
+                    "channel_id": channel_id,
+                    "dm_user_id": dm_user_id,
+                }
+                if channel_id:
+                    with db_session() as conn:
+                        ch = conn.execute(
+                            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+                        ).fetchone()
+                    if ch:
+                        members = [
+                            m for m in get_server_member_ids(ch["server_id"]) if m != user_id
+                        ]
+                        await manager.broadcast_to_users(members, payload)
+                elif dm_user_id:
+                    await manager.send_to_user(dm_user_id, payload)
+
+            elif ev_type == "voice_join":
+                channel_id = data.get("channel_id")
+                if not channel_id:
+                    continue
+                prev_ch, participants = manager.join_voice(
+                    channel_id,
+                    user,
+                    muted=bool(data.get("muted", False)),
+                    deafened=bool(data.get("deafened", False)),
+                )
+                if prev_ch and prev_ch != channel_id:
+                    await broadcast_voice_channel(
+                        prev_ch, manager.get_voice_participants(prev_ch)
+                    )
+                await broadcast_voice_channel(channel_id, participants)
+
+            elif ev_type == "voice_leave":
+                left_ch, participants = manager.leave_voice(user_id)
+                if left_ch:
+                    await broadcast_voice_channel(left_ch, participants)
+
+            elif ev_type == "voice_state":
+                ch_id, participants = manager.update_voice_state(
+                    user_id,
+                    muted=data.get("muted"),
+                    deafened=data.get("deafened"),
+                    screen_sharing=data.get("screen_sharing"),
+                    speaking=data.get("speaking"),
+                )
+                if ch_id:
+                    await broadcast_voice_channel(ch_id, participants)
+
+            elif ev_type == "rtc_signal":
+                target_id = data.get("target_user_id")
+                if target_id:
+                    await manager.send_to_user(
+                        target_id,
+                        {
+                            "type": "rtc_signal",
+                            "from_user_id": user_id,
+                            "from_user": serialize_user(user),
+                            "channel_id": data.get("channel_id"),
+                            "signal_type": data.get("signal_type"),
+                            "data": data.get("data"),
+                        },
+                    )
+
+            elif ev_type == "dm_call_signal":
+                target_id = data.get("target_user_id")
+                if target_id:
+                    await manager.send_to_user(
+                        target_id,
+                        {
+                            "type": "dm_call_signal",
+                            "from_user_id": user_id,
+                            "from_user": serialize_user(user),
+                            "action": data.get("action"),
+                            "data": data.get("data"),
+                        },
+                    )
+
+    except WebSocketDisconnect:
+        pass
+    finally:
+        went_offline = manager.disconnect(user_id, websocket)
+        if went_offline:
+            left_ch, participants = manager.leave_voice(user_id)
+            if left_ch:
+                await broadcast_voice_channel(left_ch, participants)
+            peers = get_related_user_ids(user_id)
+            fresh_user = get_user_by_id(user_id)
+            if fresh_user:
+                await manager.broadcast_to_users(
+                    peers,
+                    {"type": "presence_update", "user": serialize_user(fresh_user)},
+                )
+
+
+# ---------- Static Files & SPA Fallback ----------
+
+app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
+app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/")
+async def serve_index() -> FileResponse:
+    return FileResponse(FRONTEND_DIR / "index.html")
