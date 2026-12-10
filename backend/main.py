@@ -663,8 +663,6 @@ async def send_dm_message(
             "display_name": current_user["display_name"],
             "avatar_color": current_user["avatar_color"],
             "avatar_url": current_user.get("avatar_url", ""),
-            "role_name": member["role_name"] if member else "",
-            "role_color": member["role_color"] if member else "",
         }
         attach_message_extras(conn, [msg], "dm_messages")
         prune_dm_messages(conn, current_user["id"], friend_id)
