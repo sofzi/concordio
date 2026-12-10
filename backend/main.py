@@ -875,6 +875,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
 
 # ---------- Static Files & SPA Fallback ----------
 
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 

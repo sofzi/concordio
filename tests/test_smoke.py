@@ -1,0 +1,120 @@
+"""End-to-end API and WebSocket smoke test for Concordio."""
+
+from pathlib import Path
+import sys
+import unittest
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from fastapi.testclient import TestClient
+from backend import db
+from backend.main import app
+
+
+class ConcordioSmokeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.test_db = ROOT_DIR / "test_concordio.db"
+        if cls.test_db.exists():
+            cls.test_db.unlink()
+        db.DB_PATH = cls.test_db
+        cls.client_cm = TestClient(app)
+        cls.client = cls.client_cm.__enter__()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.client_cm.__exit__(None, None, None)
+        if cls.test_db.exists():
+            cls.test_db.unlink()
+
+    def test_full_flow(self) -> None:
+        # 1. Register Alice & Bob
+        r1 = self.client.post(
+            "/api/auth/register",
+            json={
+                "username": "alice",
+                "display_name": "Alice",
+                "email": "alice@test.local",
+                "password": "secret",
+            },
+        )
+        self.assertEqual(r1.status_code, 200, r1.text)
+        alice_token = r1.json()["token"]
+        alice_id = r1.json()["user"]["id"]
+
+        r2 = self.client.post(
+            "/api/auth/register",
+            json={
+                "username": "bob",
+                "display_name": "Bob",
+                "email": "bob@test.local",
+                "password": "secret",
+            },
+        )
+        self.assertEqual(r2.status_code, 200, r2.text)
+        bob_token = r2.json()["token"]
+        bob_id = r2.json()["user"]["id"]
+
+        h_alice = {"Authorization": f"Bearer {alice_token}"}
+        h_bob = {"Authorization": f"Bearer {bob_token}"}
+
+        # 2. Friend request & accept
+        fr = self.client.post(
+            "/api/friends/request", json={"username": "bob"}, headers=h_alice
+        )
+        self.assertEqual(fr.status_code, 200)
+        acc = self.client.post(f"/api/friends/{alice_id}/accept", headers=h_bob)
+        self.assertEqual(acc.status_code, 200)
+
+        friends_list = self.client.get("/api/friends", headers=h_alice).json()["friends"]
+        self.assertEqual(len(friends_list), 1)
+        self.assertEqual(friends_list[0]["username"], "bob")
+
+        # 3. Direct message
+        dm = self.client.post(
+            f"/api/dms/{bob_id}/messages", json={"content": "Salve Bob!"}, headers=h_alice
+        )
+        self.assertEqual(dm.status_code, 200)
+        dm_hist = self.client.get(f"/api/dms/{alice_id}/messages", headers=h_bob).json()
+        self.assertEqual(dm_hist[-1]["content"], "Salve Bob!")
+
+        # 4. Create server, join by invite, create channel, send message
+        srv = self.client.post(
+            "/api/servers", json={"name": "Squad", "icon_color": "#23A55A"}, headers=h_alice
+        ).json()
+        invite = srv["invite_code"]
+        joined = self.client.post(
+            "/api/servers/join", json={"invite_code": invite}, headers=h_bob
+        )
+        self.assertEqual(joined.status_code, 200)
+
+        ch = self.client.post(
+            f"/api/servers/{srv['id']}/channels",
+            json={"name": "clips", "type": "text"},
+            headers=h_alice,
+        ).json()
+        msg = self.client.post(
+            f"/api/channels/{ch['id']}/messages",
+            json={"content": "Primeiro clip!"},
+            headers=h_bob,
+        )
+        self.assertEqual(msg.status_code, 200)
+        hist = self.client.get(f"/api/channels/{ch['id']}/messages", headers=h_alice).json()
+        self.assertEqual(hist[-1]["content"], "Primeiro clip!")
+
+        # 5. WebSocket voice join/leave
+        voice_ch = next(c for c in srv["channels"] if c["type"] == "voice")
+        with self.client.websocket_connect(f"/ws?token={alice_token}") as ws:
+            ws.send_json({"type": "voice_join", "channel_id": voice_ch["id"]})
+            ev = ws.receive_json()
+            self.assertEqual(ev["type"], "voice_channel_update")
+            self.assertEqual(len(ev["participants"]), 1)
+            ws.send_json({"type": "voice_leave"})
+            ev2 = ws.receive_json()
+            self.assertEqual(len(ev2["participants"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
