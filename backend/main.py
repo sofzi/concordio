@@ -57,6 +57,7 @@ from backend.ws_manager import manager
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 UPLOADS_DIR = BASE_DIR / "uploads"
+MAX_MESSAGES_PER_THREAD = max(20, int(os.environ.get("SHEREX_MAX_MESSAGES", "300")))
 
 AVATAR_PALETTE = [
     "#5865F2",
@@ -121,6 +122,60 @@ def validate_attachment_url(url: str) -> str:
     if not cleaned.startswith("/uploads/") or ".." in cleaned or "\\" in cleaned:
         raise HTTPException(status_code=400, detail="URL de anexo inválida.")
     return cleaned
+
+
+def delete_upload_file(url: str) -> None:
+    """Safely remove an uploaded file from UPLOADS_DIR if it exists."""
+    if not url or not isinstance(url, str) or not url.startswith("/uploads/"):
+        return
+    target = (UPLOADS_DIR / Path(url).name).resolve()
+    if target.parent == UPLOADS_DIR.resolve() and target.is_file():
+        target.unlink(missing_ok=True)
+
+
+def prune_channel_messages(conn, channel_id: str, limit: int = MAX_MESSAGES_PER_THREAD) -> None:
+    """Keep only the newest `limit` messages in a channel and clean old reactions/files."""
+    overflow = conn.execute(
+        """
+        SELECT id, attachment_url FROM messages
+        WHERE channel_id = ?
+        ORDER BY created_at DESC
+        LIMIT 100000 OFFSET ?
+        """,
+        (channel_id, limit),
+    ).fetchall()
+    if not overflow:
+        return
+    ids = [r["id"] for r in overflow]
+    ph = ",".join("?" for _ in ids)
+    conn.execute(f"DELETE FROM message_reactions WHERE message_id IN ({ph})", ids)
+    conn.execute(f"DELETE FROM messages WHERE id IN ({ph})", ids)
+    for r in overflow:
+        delete_upload_file(r["attachment_url"])
+
+
+def prune_dm_messages(
+    conn, user_a: str, user_b: str, limit: int = MAX_MESSAGES_PER_THREAD
+) -> None:
+    """Keep only the newest `limit` DM messages between two users."""
+    overflow = conn.execute(
+        """
+        SELECT id, attachment_url FROM dm_messages
+        WHERE (sender_id = ? AND receiver_id = ?)
+           OR (sender_id = ? AND receiver_id = ?)
+        ORDER BY created_at DESC
+        LIMIT 100000 OFFSET ?
+        """,
+        (user_a, user_b, user_b, user_a, limit),
+    ).fetchall()
+    if not overflow:
+        return
+    ids = [r["id"] for r in overflow]
+    ph = ",".join("?" for _ in ids)
+    conn.execute(f"DELETE FROM message_reactions WHERE message_id IN ({ph})", ids)
+    conn.execute(f"DELETE FROM dm_messages WHERE id IN ({ph})", ids)
+    for r in overflow:
+        delete_upload_file(r["attachment_url"])
 
 
 def get_message_reactions(conn, message_id: str) -> List[dict]:
@@ -365,14 +420,20 @@ async def update_me(
         updates["avatar_color"] = validate_hex_color(
             payload.avatar_color, default=current_user["avatar_color"]
         )
+    old_avatar = current_user.get("avatar_url", "")
     if payload.avatar_url is not None:
-        updates["avatar_url"] = validate_attachment_url(payload.avatar_url)
+        new_avatar = validate_attachment_url(payload.avatar_url)
+        updates["avatar_url"] = new_avatar
+    else:
+        new_avatar = None
 
     if updates:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [current_user["id"]]
         with db_session() as conn:
             conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", values)
+        if new_avatar is not None and old_avatar and old_avatar != new_avatar:
+            delete_upload_file(old_avatar)
 
     updated = serialize_user(get_user_by_id(current_user["id"]))
     peers = get_related_user_ids(current_user["id"])
@@ -594,6 +655,7 @@ async def send_dm_message(
             "avatar_url": current_user.get("avatar_url", ""),
         }
         attach_message_extras(conn, [msg], "dm_messages")
+        prune_dm_messages(conn, current_user["id"], friend_id)
 
     await manager.broadcast_to_users(
         [current_user["id"], friend_id], {"type": "dm_message", "message": msg}
@@ -639,13 +701,15 @@ async def delete_dm_message(
     current_user: dict = Depends(get_current_user),
 ) -> dict:
     with db_session() as conn:
-        cur = conn.execute(
-            "DELETE FROM dm_messages WHERE id = ? AND sender_id = ? AND receiver_id = ?",
+        row = conn.execute(
+            "SELECT attachment_url FROM dm_messages WHERE id = ? AND sender_id = ? AND receiver_id = ?",
             (message_id, current_user["id"], friend_id),
-        )
-        if cur.rowcount == 0:
+        ).fetchone()
+        if not row:
             raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+        conn.execute("DELETE FROM dm_messages WHERE id = ?", (message_id,))
         conn.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
+        delete_upload_file(row["attachment_url"])
     await manager.broadcast_to_users(
         [current_user["id"], friend_id],
         {"type": "dm_message_deleted", "message_id": message_id},
@@ -901,6 +965,7 @@ async def send_channel_message(
             "avatar_url": current_user.get("avatar_url", ""),
         }
         attach_message_extras(conn, [msg], "messages")
+        prune_channel_messages(conn, channel_id)
 
     member_ids = get_server_member_ids(ch["server_id"])
     await manager.broadcast_to_users(
@@ -957,7 +1022,7 @@ async def delete_channel_message(
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         msg = conn.execute(
-            "SELECT author_id FROM messages WHERE id = ? AND channel_id = ?",
+            "SELECT author_id, attachment_url FROM messages WHERE id = ? AND channel_id = ?",
             (message_id, channel_id),
         ).fetchone()
         if not msg:
@@ -971,6 +1036,7 @@ async def delete_channel_message(
             raise HTTPException(status_code=403, detail="Sem permissão para apagar.")
         conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
         conn.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
+        delete_upload_file(msg["attachment_url"])
 
     member_ids = get_server_member_ids(ch["server_id"])
     await manager.broadcast_to_users(
@@ -1065,15 +1131,20 @@ async def update_server(
         updates["icon_url"] = validate_attachment_url(payload.icon_url)
 
     with db_session() as conn:
-        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        srv = conn.execute(
+            "SELECT owner_id, icon_url FROM servers WHERE id = ?", (server_id,)
+        ).fetchone()
         if not srv:
             raise HTTPException(status_code=404, detail="Servidor não encontrado.")
         if srv["owner_id"] != current_user["id"]:
             raise HTTPException(status_code=403, detail="Apenas o dono pode editar o servidor.")
+        old_icon = srv["icon_url"] or ""
         if updates:
             set_clause = ", ".join(f"{k} = ?" for k in updates)
             values = list(updates.values()) + [server_id]
             conn.execute(f"UPDATE servers SET {set_clause} WHERE id = ?", values)
+            if "icon_url" in updates and old_icon and old_icon != updates["icon_url"]:
+                delete_upload_file(old_icon)
         updated_srv = conn.execute("SELECT * FROM servers WHERE id = ?", (server_id,)).fetchone()
         full = build_server_payload(conn, updated_srv)
 

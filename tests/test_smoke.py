@@ -196,6 +196,26 @@ class SherexSmokeTest(unittest.TestCase):
         )
         self.assertEqual(bad_upload.status_code, 400)
 
+        # Old avatar file is removed when replaced
+        up1 = self.client.post(
+            "/api/upload",
+            files={"file": ("a1.png", b"PNGDATA1", "image/png")},
+            headers=headers,
+        ).json()
+        up2 = self.client.post(
+            "/api/upload",
+            files={"file": ("a2.png", b"PNGDATA2", "image/png")},
+            headers=headers,
+        ).json()
+        self.client.patch("/api/auth/me", json={"avatar_url": up1["url"]}, headers=headers)
+        f1 = ROOT_DIR / "uploads" / Path(up1["url"]).name
+        f2 = ROOT_DIR / "uploads" / Path(up2["url"]).name
+        self.assertTrue(f1.exists())
+        self.client.patch("/api/auth/me", json={"avatar_url": up2["url"]}, headers=headers)
+        self.assertFalse(f1.exists())
+        self.assertTrue(f2.exists())
+        f2.unlink(missing_ok=True)
+
     def test_postgres_sql_adapter(self) -> None:
         sql = "INSERT OR IGNORE INTO server_members (server_id, user_id) VALUES (?, ?)"
         adapted = db._adapt_sql_for_postgres(sql)
