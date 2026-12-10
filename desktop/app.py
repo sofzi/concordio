@@ -1,4 +1,4 @@
-"""Lightweight desktop wrapper for Concordio using pywebview."""
+"""Lightweight desktop wrapper for Sherex using pywebview."""
 
 import os
 from pathlib import Path
@@ -33,7 +33,7 @@ def wait_for_server(url: str, timeout: float = 10.0) -> None:
 
 
 def main() -> None:
-    remote_url = os.environ.get("CONCORDIO_URL")
+    remote_url = os.environ.get("SHEREX_URL")
     if not remote_url:
         host, port = "127.0.0.1", 8000
         thread = threading.Thread(
@@ -46,7 +46,7 @@ def main() -> None:
         target_url = remote_url
 
     webview.create_window(
-        "Concordio",
+        "Sherex",
         target_url,
         width=1280,
         height=800,

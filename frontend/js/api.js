@@ -1,6 +1,6 @@
-/** REST API helper for Concordio. */
+/** REST API helper for Sherex. */
 
-const TOKEN_KEY = "concordio_token";
+const TOKEN_KEY = "sherex_token";
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || "";

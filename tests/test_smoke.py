@@ -1,4 +1,4 @@
-"""End-to-end API and WebSocket smoke test for Concordio."""
+"""End-to-end API and WebSocket smoke test for Sherex."""
 
 from pathlib import Path
 import sys
@@ -13,10 +13,10 @@ from backend import db
 from backend.main import app
 
 
-class ConcordioSmokeTest(unittest.TestCase):
+class SherexSmokeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.test_db = ROOT_DIR / "test_concordio.db"
+        cls.test_db = ROOT_DIR / "test_sherex.db"
         if cls.test_db.exists():
             cls.test_db.unlink()
         db.DB_PATH = cls.test_db

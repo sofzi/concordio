@@ -1,4 +1,4 @@
-"""Entry point to launch the Concordio web server."""
+"""Entry point to launch the Sherex web server."""
 
 import uvicorn
 

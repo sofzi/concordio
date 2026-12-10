@@ -1,4 +1,4 @@
-/** WebRTC voice call & screen-sharing manager for Concordio. */
+/** WebRTC voice call & screen-sharing manager for Sherex. */
 
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },

@@ -12,7 +12,7 @@ import jwt
 
 from backend.db import db_session
 
-SECRET_KEY = os.environ.get("CONCORDIO_SECRET") or secrets.token_hex(32)
+SECRET_KEY = os.environ.get("SHEREX_SECRET") or secrets.token_hex(32)
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_DAYS = 14
 

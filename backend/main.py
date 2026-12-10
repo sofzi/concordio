@@ -1,4 +1,4 @@
-"""FastAPI application, REST endpoints, and WebSocket hub for Concordio."""
+"""FastAPI application, REST endpoints, and WebSocket hub for Sherex."""
 
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,7 +55,7 @@ AVATAR_PALETTE = [
     "#00A8FC",
 ]
 
-app = FastAPI(title="Concordio", version="1.0.0")
+app = FastAPI(title="Sherex", version="1.0.0")
 
 
 def utc_now() -> str:
@@ -113,9 +113,9 @@ def get_related_user_ids(user_id: str) -> Set[str]:
 
 
 def ensure_default_hub_and_join(conn, user_id: str) -> None:
-    """Create a starter Concordio server on first user and auto-join new users."""
+    """Create a starter Sherex server on first user and auto-join new users."""
     hub = conn.execute(
-        "SELECT id FROM servers WHERE invite_code = 'CONCORDIO'"
+        "SELECT id FROM servers WHERE invite_code = 'SHEREX'"
     ).fetchone()
     now = utc_now()
     if not hub:
@@ -125,7 +125,7 @@ def ensure_default_hub_and_join(conn, user_id: str) -> None:
             INSERT INTO servers (id, name, icon_color, owner_id, invite_code, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (server_id, "Concordio Hub", "#5865F2", user_id, "CONCORDIO", now),
+            (server_id, "Sherex Hub", "#5865F2", user_id, "SHEREX", now),
         )
         conn.execute(
             """

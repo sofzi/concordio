@@ -1,4 +1,4 @@
-# Concordio
+# Sherex
 
 Um clone leve do Discord feito para rodar como **site** e **app desktop**, com login, servidores, canais de texto e voz, lista de amigos, mensagens diretas (DMs), chamadas de voz e transmissão de tela via WebRTC.
 

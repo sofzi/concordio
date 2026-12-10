@@ -1,4 +1,4 @@
-"""Pydantic request and response schemas for Concordio API."""
+"""Pydantic request and response schemas for Sherex API."""
 
 from typing import Literal, Optional
 from pydantic import BaseModel, Field

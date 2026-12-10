@@ -1,1 +1,1 @@
-# Concordio backend package
+# Sherex backend package

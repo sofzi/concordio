@@ -227,7 +227,7 @@ function toggleAuthMode() {
   const reg = state.isRegisterMode;
   $("auth-title").textContent = reg ? "Criar uma conta" : "Boas-vindas de volta!";
   $("auth-subtitle").textContent = reg
-    ? "Entre no Concordio para conversar com seus amigos."
+    ? "Entre no Sherex para conversar com seus amigos."
     : "Estamos muito animados em te ver novamente!";
   $("auth-login-label").textContent = reg ? "NOME DE USUÁRIO" : "E-MAIL OU NOME DE USUÁRIO";
   $("auth-email-group").classList.toggle("hidden", !reg);
@@ -622,7 +622,7 @@ function renderFriendsView(container) {
       <div class="friends-container">
         <div class="add-friend-box">
           <h2>ADICIONAR AMIGO</h2>
-          <p>Você pode adicionar amigos usando o nome de usuário do Concordio.</p>
+          <p>Você pode adicionar amigos usando o nome de usuário do Sherex.</p>
           <form id="add-friend-form" class="add-friend-input-row">
             <input type="text" id="add-friend-username" placeholder="Digite o nome de usuário (ex: joao123)" required />
             <button type="submit" class="btn-blurple">Enviar pedido de amizade</button>
@@ -1019,7 +1019,7 @@ $("add-server-btn").addEventListener("click", () => {
     <form id="join-srv-form">
       <div class="form-group">
         <label>OU ENTRE COM UM CÓDIGO DE CONVITE</label>
-        <input type="text" id="join-srv-code" placeholder="Ex: CONCORDIO" required />
+        <input type="text" id="join-srv-code" placeholder="Ex: SHEREX" required />
       </div>
       <button type="submit" class="btn-green btn-full">Entrar no Servidor</button>
     </form>

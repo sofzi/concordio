@@ -1,11 +1,11 @@
-"""SQLite database initialization and connection helpers for Concordio."""
+"""SQLite database initialization and connection helpers for Sherex."""
 
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 from typing import Iterator
 
-DB_PATH = Path(__file__).resolve().parent.parent / "concordio.db"
+DB_PATH = Path(__file__).resolve().parent.parent / "sherex.db"
 
 
 def get_connection() -> sqlite3.Connection:
@@ -32,7 +32,7 @@ def db_session() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
-    """Create all Concordio tables and indexes if they do not exist."""
+    """Create all Sherex tables and indexes if they do not exist."""
     with db_session() as conn:
         conn.executescript(
             """
