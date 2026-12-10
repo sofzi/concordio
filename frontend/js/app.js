@@ -1,5 +1,12 @@
 import { api, getToken, setToken } from "./api.js";
-import { RtcManager } from "./rtc.js";
+import { RtcManager, SCREEN_QUALITY_PRESETS } from "./rtc.js";
+import { sounds } from "./sounds.js";
+
+const EMOJIS = [
+  "😀", "😂", "🥹", "😍", "😎", "🤔", "😭", "😡",
+  "👍", "👎", "👏", "🙌", "🔥", "❤️", "💯", "🎉",
+  "🎮", "🎧", "🚀", "💀", "👀", "✅", "❌", "⚡",
+];
 
 const state = {
   user: null,
@@ -11,12 +18,17 @@ const state = {
   activeChannelId: null,
   activeDmUserId: null,
   messages: [],
+  replyTo: null, // { id, display_name, content }
+  unreadChannels: {},
+  unreadDms: {},
   showMembers: true,
   muted: false,
   deafened: false,
+  pttEnabled: localStorage.getItem("sherex_ptt") === "1",
+  pttKey: localStorage.getItem("sherex_ptt_key") || "Space",
   voiceChannelId: null,
   voiceStageMinimized: false,
-  typingUsers: new Map(), // key -> { name, timeout }
+  typingUsers: new Map(),
   ws: null,
   isRegisterMode: false,
 };
@@ -37,6 +49,8 @@ const rtc = new RtcManager({
   },
 });
 
+rtc.setPushToTalk(state.pttEnabled);
+
 // ---------- Utilities ----------
 
 function $(id) {
@@ -52,13 +66,31 @@ function escapeHtml(str = "") {
 }
 
 function initials(name = "?") {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0] || "")
-    .join("")
-    .toUpperCase() || "?";
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0] || "")
+      .join("")
+      .toUpperCase() || "?"
+  );
+}
+
+function safeUploadPath(url) {
+  return url && typeof url === "string" && url.startsWith("/uploads/") ? url : "";
+}
+
+function avatarInner(u) {
+  const src = safeUploadPath(u?.avatar_url);
+  if (src) return `<img src="${escapeHtml(src)}" alt="${escapeHtml(u.display_name || "")}" />`;
+  return escapeHtml(initials(u?.display_name || "?"));
+}
+
+function serverIconInner(srv) {
+  const src = safeUploadPath(srv?.icon_url);
+  if (src) return `<img src="${escapeHtml(src)}" alt="${escapeHtml(srv.name)}" />`;
+  return escapeHtml(initials(srv?.name || "?"));
 }
 
 function formatTime(iso) {
@@ -89,6 +121,27 @@ $("modal-overlay").addEventListener("click", (e) => {
   if (e.target === $("modal-overlay")) closeModal();
 });
 
+// ---------- Push-to-Talk Keyboard Hooks ----------
+
+window.addEventListener("keydown", (e) => {
+  if (!state.pttEnabled || !state.voiceChannelId) return;
+  const tag = (e.target && e.target.tagName) || "";
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+  if (e.code === state.pttKey) {
+    e.preventDefault();
+    if (!rtc.pttActive) {
+      rtc.setPttActive(true);
+    }
+  }
+});
+
+window.addEventListener("keyup", (e) => {
+  if (!state.pttEnabled || !state.voiceChannelId) return;
+  if (e.code === state.pttKey) {
+    rtc.setPttActive(false);
+  }
+});
+
 // ---------- WebSocket ----------
 
 function wsSend(payload) {
@@ -100,9 +153,7 @@ function wsSend(payload) {
 function connectWebSocket() {
   const token = getToken();
   if (!token) return;
-  if (state.ws) {
-    state.ws.close();
-  }
+  if (state.ws) state.ws.close();
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
   state.ws = ws;
@@ -152,6 +203,7 @@ async function handleWsEvent(data) {
       state.servers = await api.getServers();
       renderServerRail();
       renderSidebar();
+      renderMainHeader();
       renderMembersSidebar();
       break;
     }
@@ -163,6 +215,30 @@ async function handleWsEvent(data) {
           state.messages.push(msg);
           renderChatMessages(true);
         }
+      } else if (msg.author_id !== state.user.id) {
+        state.unreadChannels[msg.channel_id] = (state.unreadChannels[msg.channel_id] || 0) + 1;
+        sounds.message();
+        renderSidebar();
+      }
+      break;
+    }
+
+    case "channel_message_updated": {
+      if (state.viewMode === "server" && state.activeChannelId === data.channel_id) {
+        const m = state.messages.find((x) => x.id === data.message_id);
+        if (m) {
+          m.content = data.content;
+          m.edited_at = data.edited_at;
+          renderChatMessages(false);
+        }
+      }
+      break;
+    }
+
+    case "channel_message_deleted": {
+      if (state.viewMode === "server" && state.activeChannelId === data.channel_id) {
+        state.messages = state.messages.filter((x) => x.id !== data.message_id);
+        renderChatMessages(false);
       }
       break;
     }
@@ -176,7 +252,35 @@ async function handleWsEvent(data) {
           renderChatMessages(true);
         }
       } else if (msg.sender_id !== state.user.id) {
+        state.unreadDms[peerId] = (state.unreadDms[peerId] || 0) + 1;
+        sounds.message();
         showToast(`Nova mensagem de ${msg.display_name}`);
+        renderSidebar();
+      }
+      break;
+    }
+
+    case "dm_message_updated": {
+      const m = state.messages.find((x) => x.id === data.message_id);
+      if (m) {
+        m.content = data.content;
+        m.edited_at = data.edited_at;
+        renderChatMessages(false);
+      }
+      break;
+    }
+
+    case "dm_message_deleted": {
+      state.messages = state.messages.filter((x) => x.id !== data.message_id);
+      renderChatMessages(false);
+      break;
+    }
+
+    case "reaction_updated": {
+      const m = state.messages.find((x) => x.id === data.message_id);
+      if (m) {
+        m.reactions = data.reactions;
+        renderChatMessages(false);
       }
       break;
     }
@@ -318,7 +422,7 @@ function renderServerRail() {
     item.innerHTML = `
       <div class="rail-pill"></div>
       <button type="button" class="server-icon" style="background:${escapeHtml(srv.icon_color)}">
-        ${escapeHtml(initials(srv.name))}
+        ${serverIconInner(srv)}
       </button>
     `;
     item.addEventListener("click", () => selectServer(srv.id));
@@ -329,16 +433,23 @@ function renderServerRail() {
 $("home-rail-btn").addEventListener("click", () => {
   state.viewMode = "home";
   state.activeDmUserId = null;
+  state.replyTo = null;
   renderAll();
 });
 
 async function selectServer(serverId) {
   state.viewMode = "server";
   state.activeServerId = serverId;
+  state.replyTo = null;
   const srv = state.servers.find((s) => s.id === serverId);
   const firstText = srv?.channels.find((c) => c.type === "text");
   state.activeChannelId = firstText ? firstText.id : null;
-  state.messages = state.activeChannelId ? await api.getChannelMessages(state.activeChannelId) : [];
+  if (state.activeChannelId) {
+    delete state.unreadChannels[state.activeChannelId];
+    state.messages = await api.getChannelMessages(state.activeChannelId);
+  } else {
+    state.messages = [];
+  }
   renderAll();
 }
 
@@ -355,20 +466,22 @@ function renderSidebar() {
       <div class="channel-item ${!state.activeDmUserId ? "active" : ""}" id="nav-friends-btn">
         <span class="channel-hash">👋</span>
         <span>Amigos</span>
-        ${pendingCount ? `<span class="live-badge">${pendingCount}</span>` : ""}
+        ${pendingCount ? `<span class="unread-badge">${pendingCount}</span>` : ""}
       </div>
       <div class="channel-category"><span>MENSAGENS DIRETAS</span></div>
     `;
 
     for (const f of state.friendsData.friends) {
       const active = state.activeDmUserId === f.id ? "active" : "";
+      const unread = state.unreadDms[f.id] || 0;
       html += `
         <div class="dm-item ${active}" data-dm-id="${f.id}">
           <div class="avatar-wrap" style="width:28px;height:28px">
-            <div class="avatar" style="background:${escapeHtml(f.avatar_color)};font-size:11px">${escapeHtml(initials(f.display_name))}</div>
+            <div class="avatar" style="background:${escapeHtml(f.avatar_color)};font-size:11px">${avatarInner(f)}</div>
             <span class="status-dot ${f.effective_status}"></span>
           </div>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(f.display_name)}</span>
+          ${unread ? `<span class="unread-badge">${unread}</span>` : ""}
         </div>
       `;
     }
@@ -376,6 +489,7 @@ function renderSidebar() {
 
     $("nav-friends-btn")?.addEventListener("click", () => {
       state.activeDmUserId = null;
+      state.replyTo = null;
       renderAll();
     });
     container.querySelectorAll("[data-dm-id]").forEach((el) => {
@@ -384,17 +498,13 @@ function renderSidebar() {
     return;
   }
 
-  // Server Sidebar
   const srv = state.servers.find((s) => s.id === state.activeServerId);
   if (!srv) return;
   $("sidebar-title").textContent = srv.name;
   actionBtn.classList.remove("hidden");
-  actionBtn.title = `Copiar código de convite: ${srv.invite_code}`;
-  actionBtn.textContent = "🔗";
-  actionBtn.onclick = () => {
-    navigator.clipboard?.writeText(srv.invite_code);
-    showToast(`Código de convite copiado: ${srv.invite_code}`, "success");
-  };
+  actionBtn.title = "Configurações e Convite do Servidor";
+  actionBtn.textContent = "⚙️";
+  actionBtn.onclick = () => openServerSettingsModal(srv);
 
   const textChannels = srv.channels.filter((c) => c.type === "text");
   const voiceChannels = srv.channels.filter((c) => c.type === "voice");
@@ -407,10 +517,12 @@ function renderSidebar() {
   `;
   for (const ch of textChannels) {
     const active = state.activeChannelId === ch.id ? "active" : "";
+    const unread = state.unreadChannels[ch.id] || 0;
     html += `
       <div class="channel-item ${active}" data-text-ch="${ch.id}">
         <span class="channel-hash">#</span>
         <span>${escapeHtml(ch.name)}</span>
+        ${unread ? `<span class="unread-badge">${unread}</span>` : ""}
       </div>
     `;
   }
@@ -463,6 +575,8 @@ function renderSidebar() {
 
 async function selectTextChannel(channelId) {
   state.activeChannelId = channelId;
+  state.replyTo = null;
+  delete state.unreadChannels[channelId];
   state.messages = await api.getChannelMessages(channelId);
   renderSidebar();
   renderMainHeader();
@@ -472,13 +586,15 @@ async function selectTextChannel(channelId) {
 async function openDm(friendId) {
   state.viewMode = "home";
   state.activeDmUserId = friendId;
+  state.replyTo = null;
+  delete state.unreadDms[friendId];
   state.messages = await api.getDmMessages(friendId);
   renderAll();
 }
 
 function renderUserPanel() {
   if (!state.user) return;
-  $("my-avatar").textContent = initials(state.user.display_name);
+  $("my-avatar").innerHTML = avatarInner(state.user);
   $("my-avatar").style.background = state.user.avatar_color;
   $("my-status-dot").className = `status-dot ${state.user.effective_status || state.user.status}`;
   $("my-display-name").textContent = state.user.display_name;
@@ -560,10 +676,16 @@ function renderMainHeader() {
       <span>${escapeHtml(ch ? ch.name : "canal")}</span>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <span style="font-size:12px;color:var(--text-muted)">Convite: <strong>${escapeHtml(srv?.invite_code || "")}</strong></span>
+      <button type="button" class="btn-ghost btn-sm" id="copy-invite-header-btn" title="Copiar convite">
+        Convite: <strong>${escapeHtml(srv?.invite_code || "")}</strong>
+      </button>
       <button type="button" class="icon-btn" id="toggle-members-btn" title="Lista de Membros">👥</button>
     </div>
   `;
+  $("copy-invite-header-btn")?.addEventListener("click", () => {
+    navigator.clipboard?.writeText(srv?.invite_code || "");
+    showToast(`Código copiado: ${srv?.invite_code}`, "success");
+  });
   $("toggle-members-btn")?.addEventListener("click", () => {
     state.showMembers = !state.showMembers;
     renderMembersSidebar();
@@ -589,7 +711,7 @@ function renderMembersSidebar() {
   const renderRow = (m, isOff) => `
     <div class="member-row ${isOff ? "offline" : ""}" data-member-id="${m.id}">
       <div class="avatar-wrap">
-        <div class="avatar" style="background:${escapeHtml(m.avatar_color)}">${escapeHtml(initials(m.display_name))}</div>
+        <div class="avatar" style="background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
         <span class="status-dot ${m.effective_status}"></span>
       </div>
       <div style="min-width:0">
@@ -678,7 +800,7 @@ function renderFriendsView(container) {
           <div class="friend-row">
             <div class="friend-info">
               <div class="avatar-wrap">
-                <div class="avatar" style="background:${escapeHtml(u.avatar_color)}">${escapeHtml(initials(u.display_name))}</div>
+                <div class="avatar" style="background:${escapeHtml(u.avatar_color)}">${avatarInner(u)}</div>
                 <span class="status-dot ${u.effective_status}"></span>
               </div>
               <div>
@@ -743,18 +865,24 @@ function renderChatView(container) {
   container.innerHTML = `
     <div class="chat-messages" id="chat-messages"></div>
     <div class="typing-indicator" id="typing-indicator"></div>
-    <div class="chat-input-wrap">
+    <div class="chat-input-wrap chat-input-container">
+      <div id="reply-banner" class="reply-banner hidden"></div>
+      <div id="emoji-picker" class="emoji-picker hidden">
+        ${EMOJIS.map((em) => `<button type="button" data-pick-emoji="${em}">${em}</button>`).join("")}
+      </div>
       <form class="chat-input-box" id="chat-form">
         <label class="icon-btn" title="Enviar imagem ou arquivo" style="cursor:pointer">
           ➕
           <input type="file" id="chat-file-input" class="hidden" />
         </label>
         <input type="text" id="chat-input" placeholder="${placeholder}" autocomplete="off" />
+        <button type="button" id="emoji-toggle-btn" class="icon-btn" title="Emojis">😀</button>
         <button type="submit" class="btn-blurple btn-sm">Enviar</button>
       </form>
     </div>
   `;
 
+  renderReplyBanner();
   renderChatMessages(true);
 
   const input = $("chat-input");
@@ -771,16 +899,30 @@ function renderChatView(container) {
     }
   });
 
+  $("emoji-toggle-btn").addEventListener("click", () => {
+    $("emoji-picker").classList.toggle("hidden");
+  });
+  $("emoji-picker").querySelectorAll("[data-pick-emoji]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      input.value += btn.dataset.pickEmoji;
+      $("emoji-picker").classList.add("hidden");
+      input.focus();
+    });
+  });
+
   $("chat-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const content = input.value.trim();
     if (!content) return;
+    const reply_to_id = state.replyTo ? state.replyTo.id : "";
     input.value = "";
+    state.replyTo = null;
+    renderReplyBanner();
     try {
       if (isDm) {
-        await api.sendDmMessage(state.activeDmUserId, { content });
+        await api.sendDmMessage(state.activeDmUserId, { content, reply_to_id });
       } else {
-        await api.sendChannelMessage(state.activeChannelId, { content });
+        await api.sendChannelMessage(state.activeChannelId, { content, reply_to_id });
       }
     } catch (err) {
       showToast(err.message, "error");
@@ -792,8 +934,16 @@ function renderChatView(container) {
     if (!file) return;
     try {
       const uploaded = await api.uploadFile(file);
-      const body = { content: input.value.trim(), attachment_url: uploaded.url, attachment_name: uploaded.name };
+      const reply_to_id = state.replyTo ? state.replyTo.id : "";
+      const body = {
+        content: input.value.trim(),
+        attachment_url: uploaded.url,
+        attachment_name: uploaded.name,
+        reply_to_id,
+      };
       input.value = "";
+      state.replyTo = null;
+      renderReplyBanner();
       if (isDm) await api.sendDmMessage(state.activeDmUserId, body);
       else await api.sendChannelMessage(state.activeChannelId, body);
     } catch (err) {
@@ -802,14 +952,37 @@ function renderChatView(container) {
   });
 }
 
+function renderReplyBanner() {
+  const banner = $("reply-banner");
+  if (!banner) return;
+  if (!state.replyTo) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+  banner.classList.remove("hidden");
+  banner.innerHTML = `
+    <span>Respondendo a <strong>${escapeHtml(state.replyTo.display_name)}</strong></span>
+    <button type="button" id="cancel-reply-btn" class="icon-btn" title="Cancelar">✕</button>
+  `;
+  $("cancel-reply-btn")?.addEventListener("click", () => {
+    state.replyTo = null;
+    renderReplyBanner();
+  });
+}
+
 function renderChatMessages(scrollBottom = false) {
   const box = $("chat-messages");
   if (!box) return;
 
+  const isDm = state.viewMode === "home";
+  const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
+  const isSrvOwner = srv && srv.owner_id === state.user.id;
+
   let html = `
     <div class="chat-welcome">
       <h2>Bem-vindo ao início da conversa!</h2>
-      <p>Envie mensagens, imagens ou entre em uma chamada de voz com seus amigos.</p>
+      <p>Envie mensagens, imagens, reações ou entre em uma chamada de voz com seus amigos.</p>
     </div>
   `;
 
@@ -818,13 +991,14 @@ function renderChatMessages(scrollBottom = false) {
 
   for (const m of state.messages) {
     const authorId = m.author_id || m.sender_id;
+    const isMine = authorId === state.user.id;
+    const canDelete = isMine || (!isDm && isSrvOwner);
     const msgTime = new Date(m.created_at).getTime();
-    const compact = prevAuthor === authorId && msgTime - prevTime < 5 * 60 * 1000;
+    const compact = !m.reply_to && prevAuthor === authorId && msgTime - prevTime < 5 * 60 * 1000;
     prevAuthor = authorId;
     prevTime = msgTime;
 
-    const safeAttachment =
-      m.attachment_url && m.attachment_url.startsWith("/uploads/") ? m.attachment_url : "";
+    const safeAttachment = safeUploadPath(m.attachment_url);
     const isImg = safeAttachment && /\.(png|jpe?g|gif|webp)$/i.test(safeAttachment);
     const attachmentHtml = safeAttachment
       ? `<div class="msg-attachment">${
@@ -834,26 +1008,58 @@ function renderChatMessages(scrollBottom = false) {
         }</div>`
       : "";
 
+    const replyHtml = m.reply_to
+      ? `<div class="msg-reply-ref">↩️ <strong>${escapeHtml(m.reply_to.display_name)}</strong>: ${escapeHtml(m.reply_to.content || "[anexo]")}</div>`
+      : "";
+
+    const reactions = m.reactions || [];
+    const reactionsHtml = reactions.length
+      ? `<div class="msg-reactions">
+          ${reactions
+            .map((r) => {
+              const mine = r.users && r.users.includes(state.user.id);
+              return `<button type="button" class="reaction-pill ${mine ? "mine" : ""}" data-react-msg="${m.id}" data-react-emoji="${escapeHtml(r.emoji)}">${escapeHtml(r.emoji)} ${r.count}</button>`;
+            })
+            .join("")}
+        </div>`
+      : "";
+
+    const actionsHtml = `
+      <div class="msg-actions">
+        <button type="button" data-reply-msg="${m.id}" title="Responder">↩️</button>
+        <button type="button" data-quick-react="${m.id}" title="Reagir">😀</button>
+        ${isMine ? `<button type="button" data-edit-msg="${m.id}" title="Editar">✏️</button>` : ""}
+        ${canDelete ? `<button type="button" data-del-msg="${m.id}" title="Apagar">🗑️</button>` : ""}
+      </div>
+    `;
+
+    const editedTag = m.edited_at ? `<span class="msg-edited">(editado)</span>` : "";
+
     if (compact) {
       html += `
         <div class="msg-group compact">
+          ${actionsHtml}
           <div class="msg-content-wrap">
-            ${m.content ? `<div class="msg-text">${escapeHtml(m.content)}</div>` : ""}
+            ${m.content ? `<div class="msg-text">${escapeHtml(m.content)}${editedTag}</div>` : ""}
             ${attachmentHtml}
+            ${reactionsHtml}
           </div>
         </div>
       `;
     } else {
       html += `
         <div class="msg-group">
-          <div class="msg-avatar" style="background:${escapeHtml(m.avatar_color)}">${escapeHtml(initials(m.display_name))}</div>
+          ${actionsHtml}
+          <div class="msg-avatar" style="background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
           <div class="msg-content-wrap">
+            ${replyHtml}
             <div class="msg-header">
               <span class="msg-author">${escapeHtml(m.display_name)}</span>
               <span class="msg-time">${formatTime(m.created_at)}</span>
             </div>
-            ${m.content ? `<div class="msg-text">${escapeHtml(m.content)}</div>` : ""}
+            ${m.content ? `<div class="msg-text">${escapeHtml(m.content)}${editedTag}</div>` : ""}
             ${attachmentHtml}
+            ${reactionsHtml}
           </div>
         </div>
       `;
@@ -861,22 +1067,95 @@ function renderChatMessages(scrollBottom = false) {
   }
 
   box.innerHTML = html;
+
+  box.querySelectorAll("[data-reply-msg]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = state.messages.find((x) => x.id === btn.dataset.replyMsg);
+      if (m) {
+        state.replyTo = { id: m.id, display_name: m.display_name, content: m.content };
+        renderReplyBanner();
+        $("chat-input")?.focus();
+      }
+    });
+  });
+
+  box.querySelectorAll("[data-quick-react]").forEach((btn) => {
+    btn.addEventListener("click", () => openQuickReactModal(btn.dataset.quickReact));
+  });
+
+  box.querySelectorAll("[data-react-msg]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api.toggleReaction(btn.dataset.reactMsg, btn.dataset.reactEmoji);
+    });
+  });
+
+  box.querySelectorAll("[data-edit-msg]").forEach((btn) => {
+    btn.addEventListener("click", () => openEditMessageModal(btn.dataset.editMsg));
+  });
+
+  box.querySelectorAll("[data-del-msg]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.delMsg;
+      if (state.viewMode === "home") await api.deleteDmMessage(state.activeDmUserId, id);
+      else await api.deleteChannelMessage(state.activeChannelId, id);
+    });
+  });
+
   if (scrollBottom) {
     box.scrollTop = box.scrollHeight;
   }
+}
+
+function openQuickReactModal(msgId) {
+  openModal(`
+    <h2 class="modal-title">Escolher Reação</h2>
+    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:12px">
+      ${EMOJIS.map((em) => `<button type="button" class="btn-ghost" style="font-size:22px;padding:8px" data-pick-react="${em}">${em}</button>`).join("")}
+    </div>
+  `);
+  $("modal-box").querySelectorAll("[data-pick-react]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const emoji = btn.dataset.pickReact;
+      closeModal();
+      await api.toggleReaction(msgId, emoji);
+    });
+  });
+}
+
+function openEditMessageModal(msgId) {
+  const m = state.messages.find((x) => x.id === msgId);
+  if (!m) return;
+  openModal(`
+    <h2 class="modal-title">Editar Mensagem</h2>
+    <form id="edit-msg-form">
+      <div class="form-group">
+        <label>MENSAGEM</label>
+        <input type="text" id="edit-msg-input" value="${escapeHtml(m.content)}" required />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="cancel-edit-btn">Cancelar</button>
+        <button type="submit" class="btn-blurple">Salvar</button>
+      </div>
+    </form>
+  `);
+  $("cancel-edit-btn").addEventListener("click", closeModal);
+  $("edit-msg-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const content = $("edit-msg-input").value.trim();
+    if (!content) return;
+    closeModal();
+    if (state.viewMode === "home") await api.editDmMessage(state.activeDmUserId, msgId, content);
+    else await api.editChannelMessage(state.activeChannelId, msgId, content);
+  });
 }
 
 function renderTypingIndicator() {
   const el = $("typing-indicator");
   if (!el) return;
   const names = Array.from(state.typingUsers.values()).map((v) => v.name);
-  if (names.length === 0) {
-    el.textContent = "";
-  } else if (names.length === 1) {
-    el.textContent = `${names[0]} está digitando...`;
-  } else {
-    el.textContent = `${names.join(", ")} estão digitando...`;
-  }
+  if (names.length === 0) el.textContent = "";
+  else if (names.length === 1) el.textContent = `${names[0]} está digitando...`;
+  else el.textContent = `${names.join(", ")} estão digitando...`;
 }
 
 // ---------- Voice & Screen Share ----------
@@ -893,6 +1172,7 @@ async function joinVoiceChannel(channelId) {
     muted: state.muted,
     deafened: state.deafened,
   });
+  sounds.join();
   wsSend({
     type: "voice_join",
     channel_id: channelId,
@@ -906,6 +1186,7 @@ async function joinVoiceChannel(channelId) {
 function leaveVoiceChannel() {
   if (!state.voiceChannelId) return;
   rtc.leaveChannel();
+  sounds.leave();
   wsSend({ type: "voice_leave" });
   state.voiceChannelId = null;
   renderUserPanel();
@@ -922,7 +1203,7 @@ function renderVoiceStage() {
   stage.classList.remove("hidden");
 
   const ch = findChannelById(state.voiceChannelId);
-  $("voice-stage-title").textContent = `🔊 ${ch ? ch.name : "Chamada de Voz"}`;
+  $("voice-stage-title").textContent = `🔊 ${ch ? ch.name : "Chamada de Voz"}${state.pttEnabled ? ` • PTT (${state.pttKey})` : ""}`;
 
   let participants = [];
   for (const srv of state.servers) {
@@ -935,7 +1216,6 @@ function renderVoiceStage() {
   const grid = $("voice-grid");
   grid.innerHTML = "";
 
-  // Screen shares first
   for (const scr of rtc.getScreenStreams()) {
     const owner = participants.find((p) => p.user_id === scr.userId);
     const tile = document.createElement("div");
@@ -949,12 +1229,24 @@ function renderVoiceStage() {
 
     const label = document.createElement("div");
     label.className = "voice-tile-name";
-    label.textContent = `🖥️ Tela de ${owner ? owner.display_name : "Usuário"}`;
+    label.textContent = `🖥️ Live de ${owner ? owner.display_name : "Usuário"}`;
     tile.appendChild(label);
+
+    const actions = document.createElement("div");
+    actions.className = "voice-tile-actions";
+    const fsBtn = document.createElement("button");
+    fsBtn.type = "button";
+    fsBtn.className = "btn-ghost btn-sm";
+    fsBtn.textContent = "⛶ Tela cheia";
+    fsBtn.onclick = () => {
+      if (tile.requestFullscreen) tile.requestFullscreen().catch(() => {});
+    };
+    actions.appendChild(fsBtn);
+    tile.appendChild(actions);
+
     grid.appendChild(tile);
   }
 
-  // Participant tiles
   for (const p of participants) {
     const tile = document.createElement("div");
     tile.className = `voice-tile ${p.speaking ? "speaking" : ""}`;
@@ -962,6 +1254,19 @@ function renderVoiceStage() {
       <div class="voice-tile-avatar" style="background:${escapeHtml(p.avatar_color)}">${escapeHtml(initials(p.display_name))}</div>
       <div class="voice-tile-name">${escapeHtml(p.display_name)} ${p.muted ? "🔇" : ""}</div>
     `;
+
+    if (p.user_id !== state.user.id) {
+      const vol = rtc.getPeerVolume(p.user_id);
+      const volWrap = document.createElement("div");
+      volWrap.className = "voice-vol-wrap";
+      volWrap.innerHTML = `<span>🔊</span><input type="range" min="0" max="200" value="${vol}" title="Volume: ${vol}%" />`;
+      const range = volWrap.querySelector("input");
+      range.addEventListener("input", (e) => {
+        rtc.setPeerVolume(p.user_id, e.target.value);
+      });
+      tile.appendChild(volWrap);
+    }
+
     grid.appendChild(tile);
   }
 }
@@ -975,24 +1280,53 @@ $("voice-disconnect-btn").addEventListener("click", leaveVoiceChannel);
 
 $("voice-screen-btn").addEventListener("click", async () => {
   if (!state.voiceChannelId) return;
-  try {
-    if (rtc.localScreenStream) {
-      await rtc.stopScreenShare(true);
-      wsSend({ type: "voice_state", screen_sharing: false });
-    } else {
-      await rtc.startScreenShare();
-      wsSend({ type: "voice_state", screen_sharing: true });
-    }
+  if (rtc.localScreenStream) {
+    await rtc.stopScreenShare(true);
+    wsSend({ type: "voice_state", screen_sharing: false });
     renderUserPanel();
     renderVoiceStage();
-  } catch (err) {
-    showToast("Transmissão de tela cancelada ou não suportada.", "info");
+    return;
   }
+
+  openModal(`
+    <h2 class="modal-title">Transmitir Tela</h2>
+    <p class="modal-sub">Escolha a resolução e taxa de quadros da sua live.</p>
+    <div class="form-group">
+      <label>QUALIDADE DA LIVE</label>
+      <select id="live-quality-select">
+        ${Object.entries(SCREEN_QUALITY_PRESETS)
+          .map(
+            ([k, v]) =>
+              `<option value="${k}" ${rtc.screenQuality === k ? "selected" : ""}>${escapeHtml(v.label)}</option>`
+          )
+          .join("")}
+      </select>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="cancel-live-btn">Cancelar</button>
+      <button type="button" class="btn-blurple" id="start-live-btn">Iniciar Live</button>
+    </div>
+  `);
+  $("cancel-live-btn").addEventListener("click", closeModal);
+  $("start-live-btn").addEventListener("click", async () => {
+    const preset = $("live-quality-select").value;
+    closeModal();
+    try {
+      await rtc.startScreenShare(preset);
+      wsSend({ type: "voice_state", screen_sharing: true });
+      renderUserPanel();
+      renderVoiceStage();
+    } catch {
+      showToast("Transmissão de tela cancelada ou não suportada.", "info");
+    }
+  });
 });
 
 $("mic-btn").addEventListener("click", () => {
   state.muted = !state.muted;
   rtc.setMuted(state.muted);
+  if (state.muted) sounds.mute();
+  else sounds.unmute();
   wsSend({ type: "voice_state", muted: state.muted });
   renderUserPanel();
 });
@@ -1000,11 +1334,13 @@ $("mic-btn").addEventListener("click", () => {
 $("deafen-btn").addEventListener("click", () => {
   state.deafened = !state.deafened;
   rtc.setDeafened(state.deafened);
+  if (state.deafened) sounds.mute();
+  else sounds.unmute();
   wsSend({ type: "voice_state", deafened: state.deafened, muted: state.muted || state.deafened });
   renderUserPanel();
 });
 
-// ---------- Modals (Servers, Channels, Settings, Status) ----------
+// ---------- Modals (Servers, Channels, Settings) ----------
 
 $("add-server-btn").addEventListener("click", () => {
   openModal(`
@@ -1049,6 +1385,64 @@ $("add-server-btn").addEventListener("click", () => {
   });
 });
 
+function openServerSettingsModal(srv) {
+  const isOwner = srv.owner_id === state.user.id;
+  openModal(`
+    <h2 class="modal-title">${escapeHtml(srv.name)}</h2>
+    <p class="modal-sub">Convite do servidor: <strong>${escapeHtml(srv.invite_code)}</strong></p>
+    <button type="button" class="btn-ghost btn-full" id="copy-srv-inv-btn">Copiar Código de Convite</button>
+    ${
+      isOwner
+        ? `
+      <div style="margin:16px 0;border-top:1px solid var(--divider)"></div>
+      <form id="srv-edit-form">
+        <div class="form-group">
+          <label>NOME DO SERVIDOR</label>
+          <input type="text" id="srv-edit-name" value="${escapeHtml(srv.name)}" required />
+        </div>
+        <div class="form-group">
+          <label>ÍCONE DO SERVIDOR (IMAGEM)</label>
+          <input type="file" id="srv-icon-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="close-srv-modal">Fechar</button>
+          <button type="submit" class="btn-blurple">Salvar Servidor</button>
+        </div>
+      </form>
+    `
+        : `<div class="modal-actions"><button type="button" class="btn-ghost" id="close-srv-modal">Fechar</button></div>`
+    }
+  `);
+
+  $("copy-srv-inv-btn").addEventListener("click", () => {
+    navigator.clipboard?.writeText(srv.invite_code);
+    showToast("Convite copiado!", "success");
+  });
+  $("close-srv-modal").addEventListener("click", closeModal);
+
+  if (isOwner) {
+    $("srv-edit-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const body = { name: $("srv-edit-name").value.trim() };
+        const file = $("srv-icon-file").files?.[0];
+        if (file) {
+          const up = await api.uploadFile(file);
+          body.icon_url = up.url;
+        }
+        await api.updateServer(srv.id, body);
+        state.servers = await api.getServers();
+        closeModal();
+        renderServerRail();
+        renderSidebar();
+        showToast("Servidor atualizado!", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  }
+}
+
 function openCreateChannelModal(type) {
   openModal(`
     <h2 class="modal-title">Criar Canal ${type === "voice" ? "de Voz" : "de Texto"}</h2>
@@ -1073,9 +1467,19 @@ function openCreateChannelModal(type) {
   });
 }
 
-$("settings-btn").addEventListener("click", () => {
+$("settings-btn").addEventListener("click", async () => {
+  let inputs = [];
+  let outputs = [];
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    inputs = devs.filter((d) => d.kind === "audioinput");
+    outputs = devs.filter((d) => d.kind === "audiooutput");
+  } catch {
+    // Permission not granted yet
+  }
+
   openModal(`
-    <h2 class="modal-title">Minha Conta</h2>
+    <h2 class="modal-title">Minha Conta & Áudio</h2>
     <form id="settings-form">
       <div class="form-group">
         <label>NOME EXIBIDO</label>
@@ -1093,6 +1497,28 @@ $("settings-btn").addEventListener("click", () => {
           <option value="dnd" ${state.user.status === "dnd" ? "selected" : ""}>Não Perturbe</option>
           <option value="invisible" ${state.user.status === "invisible" ? "selected" : ""}>Invisível</option>
         </select>
+      </div>
+      <div class="form-group">
+        <label>FOTO DE PERFIL</label>
+        <input type="file" id="set-avatar-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
+      </div>
+      <div class="form-group">
+        <label>MICROFONE (ENTRADA)</label>
+        <select id="set-audio-in">
+          <option value="">Padrão do sistema</option>
+          ${inputs.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${rtc.inputDeviceId === d.deviceId ? "selected" : ""}>${escapeHtml(d.label || "Microfone")}</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>FONE / SAÍDA DE ÁUDIO</label>
+        <select id="set-audio-out">
+          <option value="">Padrão do sistema</option>
+          ${outputs.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${rtc.outputDeviceId === d.deviceId ? "selected" : ""}>${escapeHtml(d.label || "Saída de áudio")}</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
+        <input type="checkbox" id="set-ptt" ${state.pttEnabled ? "checked" : ""} />
+        <label for="set-ptt" style="margin:0;cursor:pointer">Ativar Push-to-Talk (Tecla: ${escapeHtml(state.pttKey)})</label>
       </div>
       <div class="modal-actions" style="justify-content:space-between">
         <button type="button" class="btn-danger" id="logout-btn">Sair da Conta</button>
@@ -1113,16 +1539,37 @@ $("settings-btn").addEventListener("click", () => {
     closeModal();
     bootstrap();
   });
+
   $("settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    state.user = await api.updateMe({
-      display_name: $("set-display-name").value.trim(),
-      custom_status: $("set-custom-status").value.trim(),
-      status: $("set-status").value,
-    });
-    closeModal();
-    renderUserPanel();
-    showToast("Perfil atualizado!", "success");
+    try {
+      const body = {
+        display_name: $("set-display-name").value.trim(),
+        custom_status: $("set-custom-status").value.trim(),
+        status: $("set-status").value,
+      };
+      const avatarFile = $("set-avatar-file").files?.[0];
+      if (avatarFile) {
+        const up = await api.uploadFile(avatarFile);
+        body.avatar_url = up.url;
+      }
+
+      const ptt = $("set-ptt").checked;
+      state.pttEnabled = ptt;
+      localStorage.setItem("sherex_ptt", ptt ? "1" : "0");
+      rtc.setPushToTalk(ptt);
+
+      await rtc.setInputDevice($("set-audio-in").value);
+      await rtc.setOutputDevice($("set-audio-out").value);
+
+      state.user = await api.updateMe(body);
+      closeModal();
+      renderUserPanel();
+      renderVoiceStage();
+      showToast("Configurações salvas!", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   });
 });
 

@@ -36,10 +36,13 @@ from backend.schemas import (
     FriendRequestCreate,
     LoginRequest,
     MessageCreateRequest,
+    MessageUpdateRequest,
     ProfileUpdateRequest,
+    ReactionToggleRequest,
     RegisterRequest,
     ServerCreateRequest,
     ServerJoinRequest,
+    ServerUpdateRequest,
 )
 from backend.security import (
     ALLOWED_UPLOAD_EXTENSIONS,
@@ -118,6 +121,71 @@ def validate_attachment_url(url: str) -> str:
     if not cleaned.startswith("/uploads/") or ".." in cleaned or "\\" in cleaned:
         raise HTTPException(status_code=400, detail="URL de anexo inválida.")
     return cleaned
+
+
+def get_message_reactions(conn, message_id: str) -> List[dict]:
+    """Return aggregated emoji reactions for a single message."""
+    rows = conn.execute(
+        "SELECT emoji, user_id FROM message_reactions WHERE message_id = ?",
+        (message_id,),
+    ).fetchall()
+    grouped: Dict[str, List[str]] = {}
+    for r in rows:
+        grouped.setdefault(r["emoji"], []).append(r["user_id"])
+    return [
+        {"emoji": emoji, "count": len(users), "users": users}
+        for emoji, users in grouped.items()
+    ]
+
+
+def attach_message_extras(conn, messages: List[dict], table_name: str) -> List[dict]:
+    """Enrich message dicts with reply_to preview and reactions."""
+    if not messages:
+        return messages
+    msg_ids = [m["id"] for m in messages]
+    placeholders = ",".join("?" for _ in msg_ids)
+
+    # Reactions
+    react_rows = conn.execute(
+        f"SELECT message_id, emoji, user_id FROM message_reactions WHERE message_id IN ({placeholders})",
+        msg_ids,
+    ).fetchall()
+    react_map: Dict[str, Dict[str, List[str]]] = {}
+    for r in react_rows:
+        react_map.setdefault(r["message_id"], {}).setdefault(r["emoji"], []).append(
+            r["user_id"]
+        )
+
+    # Reply previews
+    reply_ids = list({m.get("reply_to_id") for m in messages if m.get("reply_to_id")})
+    reply_map: Dict[str, dict] = {}
+    if reply_ids:
+        r_ph = ",".join("?" for _ in reply_ids)
+        author_col = "author_id" if table_name == "messages" else "sender_id"
+        r_rows = conn.execute(
+            f"""
+            SELECT m.id, m.content, u.display_name
+            FROM {table_name} m
+            JOIN users u ON u.id = m.{author_col}
+            WHERE m.id IN ({r_ph})
+            """,
+            reply_ids,
+        ).fetchall()
+        for rr in r_rows:
+            reply_map[rr["id"]] = {
+                "id": rr["id"],
+                "display_name": rr["display_name"],
+                "content": (rr["content"] or "")[:120],
+            }
+
+    for m in messages:
+        r_dict = react_map.get(m["id"], {})
+        m["reactions"] = [
+            {"emoji": emoji, "count": len(users), "users": users}
+            for emoji, users in r_dict.items()
+        ]
+        m["reply_to"] = reply_map.get(m.get("reply_to_id") or "")
+    return messages
 
 
 def get_server_member_ids(server_id: str) -> List[str]:
@@ -297,6 +365,8 @@ async def update_me(
         updates["avatar_color"] = validate_hex_color(
             payload.avatar_color, default=current_user["avatar_color"]
         )
+    if payload.avatar_url is not None:
+        updates["avatar_url"] = validate_attachment_url(payload.avatar_url)
 
     if updates:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
@@ -462,7 +532,8 @@ async def get_dm_messages(
             """,
             (uid, friend_id, friend_id, uid),
         ).fetchall()
-    return [dict(r) for r in rows]
+        msgs = [dict(r) for r in rows]
+        return attach_message_extras(conn, msgs, "dm_messages")
 
 
 @app.post("/api/dms/{friend_id}/messages")
@@ -478,6 +549,7 @@ async def send_dm_message(
         )
     content = payload.content.strip()
     attachment_url = validate_attachment_url(payload.attachment_url or "")
+    reply_to_id = (payload.reply_to_id or "").strip()
     if not content and not attachment_url:
         raise HTTPException(status_code=400, detail="Mensagem vazia.")
 
@@ -492,37 +564,93 @@ async def send_dm_message(
         conn.execute(
             """
             INSERT INTO dm_messages (
-                id, sender_id, receiver_id, content, attachment_url, attachment_name, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                id, sender_id, receiver_id, content, attachment_url, attachment_name, reply_to_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 msg_id,
                 current_user["id"],
                 friend_id,
                 content,
-                payload.attachment_url or "",
+                attachment_url,
                 payload.attachment_name or "",
+                reply_to_id,
                 now,
             ),
         )
+        msg = {
+            "id": msg_id,
+            "sender_id": current_user["id"],
+            "receiver_id": friend_id,
+            "content": content,
+            "attachment_url": attachment_url,
+            "attachment_name": payload.attachment_name or "",
+            "reply_to_id": reply_to_id,
+            "edited_at": "",
+            "created_at": now,
+            "username": current_user["username"],
+            "display_name": current_user["display_name"],
+            "avatar_color": current_user["avatar_color"],
+            "avatar_url": current_user.get("avatar_url", ""),
+        }
+        attach_message_extras(conn, [msg], "dm_messages")
 
-    msg = {
-        "id": msg_id,
-        "sender_id": current_user["id"],
-        "receiver_id": friend_id,
-        "content": content,
-        "attachment_url": payload.attachment_url or "",
-        "attachment_name": payload.attachment_name or "",
-        "created_at": now,
-        "username": current_user["username"],
-        "display_name": current_user["display_name"],
-        "avatar_color": current_user["avatar_color"],
-        "avatar_url": current_user.get("avatar_url", ""),
-    }
     await manager.broadcast_to_users(
         [current_user["id"], friend_id], {"type": "dm_message", "message": msg}
     )
     return msg
+
+
+@app.patch("/api/dms/{friend_id}/messages/{message_id}")
+async def edit_dm_message(
+    friend_id: str,
+    message_id: str,
+    payload: MessageUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    content = payload.content.strip()
+    edited_at = utc_now()
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            UPDATE dm_messages SET content = ?, edited_at = ?
+            WHERE id = ? AND sender_id = ? AND receiver_id = ?
+            """,
+            (content, edited_at, message_id, current_user["id"], friend_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+    await manager.broadcast_to_users(
+        [current_user["id"], friend_id],
+        {
+            "type": "dm_message_updated",
+            "message_id": message_id,
+            "content": content,
+            "edited_at": edited_at,
+        },
+    )
+    return {"id": message_id, "content": content, "edited_at": edited_at}
+
+
+@app.delete("/api/dms/{friend_id}/messages/{message_id}")
+async def delete_dm_message(
+    friend_id: str,
+    message_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM dm_messages WHERE id = ? AND sender_id = ? AND receiver_id = ?",
+            (message_id, current_user["id"], friend_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+        conn.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
+    await manager.broadcast_to_users(
+        [current_user["id"], friend_id],
+        {"type": "dm_message_deleted", "message_id": message_id},
+    )
+    return {"ok": True}
 
 
 # ---------- Servers & Channels Routes ----------
@@ -707,7 +835,8 @@ async def get_channel_messages(
             """,
             (channel_id,),
         ).fetchall()
-    return [dict(r) for r in rows]
+        msgs = [dict(r) for r in rows]
+        return attach_message_extras(conn, msgs, "messages")
 
 
 @app.post("/api/channels/{channel_id}/messages")
@@ -719,6 +848,7 @@ async def send_channel_message(
     rate_limiter.check(f"msg:{current_user['id']}", max_hits=30, window_seconds=15)
     content = payload.content.strip()
     attachment_url = validate_attachment_url(payload.attachment_url or "")
+    reply_to_id = (payload.reply_to_id or "").strip()
     if not content and not attachment_url:
         raise HTTPException(status_code=400, detail="Mensagem vazia.")
 
@@ -740,39 +870,218 @@ async def send_channel_message(
         conn.execute(
             """
             INSERT INTO messages (
-                id, channel_id, author_id, content, attachment_url, attachment_name, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                id, channel_id, author_id, content, attachment_url, attachment_name, reply_to_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 msg_id,
                 channel_id,
                 current_user["id"],
                 content,
-                payload.attachment_url or "",
+                attachment_url,
                 payload.attachment_name or "",
+                reply_to_id,
                 now,
             ),
         )
+        msg = {
+            "id": msg_id,
+            "channel_id": channel_id,
+            "server_id": ch["server_id"],
+            "author_id": current_user["id"],
+            "content": content,
+            "attachment_url": attachment_url,
+            "attachment_name": payload.attachment_name or "",
+            "reply_to_id": reply_to_id,
+            "edited_at": "",
+            "created_at": now,
+            "username": current_user["username"],
+            "display_name": current_user["display_name"],
+            "avatar_color": current_user["avatar_color"],
+            "avatar_url": current_user.get("avatar_url", ""),
+        }
+        attach_message_extras(conn, [msg], "messages")
 
-    msg = {
-        "id": msg_id,
-        "channel_id": channel_id,
-        "server_id": ch["server_id"],
-        "author_id": current_user["id"],
-        "content": content,
-        "attachment_url": payload.attachment_url or "",
-        "attachment_name": payload.attachment_name or "",
-        "created_at": now,
-        "username": current_user["username"],
-        "display_name": current_user["display_name"],
-        "avatar_color": current_user["avatar_color"],
-        "avatar_url": current_user.get("avatar_url", ""),
-    }
     member_ids = get_server_member_ids(ch["server_id"])
     await manager.broadcast_to_users(
         member_ids, {"type": "channel_message", "message": msg}
     )
     return msg
+
+
+@app.patch("/api/channels/{channel_id}/messages/{message_id}")
+async def edit_channel_message(
+    channel_id: str,
+    message_id: str,
+    payload: MessageUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    content = payload.content.strip()
+    edited_at = utc_now()
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        cur = conn.execute(
+            "UPDATE messages SET content = ?, edited_at = ? WHERE id = ? AND channel_id = ? AND author_id = ?",
+            (content, edited_at, message_id, channel_id, current_user["id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+    member_ids = get_server_member_ids(ch["server_id"])
+    await manager.broadcast_to_users(
+        member_ids,
+        {
+            "type": "channel_message_updated",
+            "channel_id": channel_id,
+            "message_id": message_id,
+            "content": content,
+            "edited_at": edited_at,
+        },
+    )
+    return {"id": message_id, "content": content, "edited_at": edited_at}
+
+
+@app.delete("/api/channels/{channel_id}/messages/{message_id}")
+async def delete_channel_message(
+    channel_id: str,
+    message_id: str,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        msg = conn.execute(
+            "SELECT author_id FROM messages WHERE id = ? AND channel_id = ?",
+            (message_id, channel_id),
+        ).fetchone()
+        if not msg:
+            raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+        member = conn.execute(
+            "SELECT role FROM server_members WHERE server_id = ? AND user_id = ?",
+            (ch["server_id"], current_user["id"]),
+        ).fetchone()
+        is_mod = member and member["role"] in ("owner", "admin")
+        if msg["author_id"] != current_user["id"] and not is_mod:
+            raise HTTPException(status_code=403, detail="Sem permissão para apagar.")
+        conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+        conn.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
+
+    member_ids = get_server_member_ids(ch["server_id"])
+    await manager.broadcast_to_users(
+        member_ids,
+        {
+            "type": "channel_message_deleted",
+            "channel_id": channel_id,
+            "message_id": message_id,
+        },
+    )
+    return {"ok": True}
+
+
+@app.post("/api/messages/{message_id}/reactions")
+async def toggle_reaction(
+    message_id: str,
+    payload: ReactionToggleRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    emoji = payload.emoji.strip()
+    uid = current_user["id"]
+    recipients: List[str] = []
+
+    with db_session() as conn:
+        ch_msg = conn.execute(
+            """
+            SELECT m.channel_id, c.server_id
+            FROM messages m
+            JOIN channels c ON c.id = m.channel_id
+            WHERE m.id = ?
+            """,
+            (message_id,),
+        ).fetchone()
+        if ch_msg:
+            member = conn.execute(
+                "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+                (ch_msg["server_id"], uid),
+            ).fetchone()
+            if not member:
+                raise HTTPException(status_code=403, detail="Sem acesso.")
+            recipients = [
+                r["user_id"]
+                for r in conn.execute(
+                    "SELECT user_id FROM server_members WHERE server_id = ?",
+                    (ch_msg["server_id"],),
+                ).fetchall()
+            ]
+        else:
+            dm_msg = conn.execute(
+                "SELECT sender_id, receiver_id FROM dm_messages WHERE id = ?",
+                (message_id,),
+            ).fetchone()
+            if not dm_msg or uid not in (dm_msg["sender_id"], dm_msg["receiver_id"]):
+                raise HTTPException(status_code=404, detail="Mensagem não encontrada.")
+            recipients = [dm_msg["sender_id"], dm_msg["receiver_id"]]
+
+        existing = conn.execute(
+            "SELECT 1 FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",
+            (message_id, uid, emoji),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "DELETE FROM message_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?",
+                (message_id, uid, emoji),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO message_reactions (message_id, user_id, emoji) VALUES (?, ?, ?)",
+                (message_id, uid, emoji),
+            )
+        reactions = get_message_reactions(conn, message_id)
+
+    await manager.broadcast_to_users(
+        recipients,
+        {"type": "reaction_updated", "message_id": message_id, "reactions": reactions},
+    )
+    return {"message_id": message_id, "reactions": reactions}
+
+
+@app.patch("/api/servers/{server_id}")
+async def update_server(
+    server_id: str,
+    payload: ServerUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    updates = {}
+    if payload.name is not None:
+        updates["name"] = payload.name.strip()
+    if payload.icon_color is not None:
+        updates["icon_color"] = validate_hex_color(payload.icon_color)
+    if payload.icon_url is not None:
+        updates["icon_url"] = validate_attachment_url(payload.icon_url)
+
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv:
+            raise HTTPException(status_code=404, detail="Servidor não encontrado.")
+        if srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode editar o servidor.")
+        if updates:
+            set_clause = ", ".join(f"{k} = ?" for k in updates)
+            values = list(updates.values()) + [server_id]
+            conn.execute(f"UPDATE servers SET {set_clause} WHERE id = ?", values)
+        updated_srv = conn.execute("SELECT * FROM servers WHERE id = ?", (server_id,)).fetchone()
+        full = build_server_payload(conn, updated_srv)
+
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(
+        member_ids, {"type": "server_updated", "server_id": server_id}
+    )
+    return full
 
 
 # ---------- File Uploads ----------

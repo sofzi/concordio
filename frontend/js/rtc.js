@@ -5,6 +5,13 @@ const ICE_SERVERS = [
   { urls: "stun:stun1.l.google.com:19302" },
 ];
 
+export const SCREEN_QUALITY_PRESETS = {
+  "720p30": { width: 1280, height: 720, frameRate: 30, maxBitrate: 2_500_000, label: "720p • 30 FPS (Leve)" },
+  "720p60": { width: 1280, height: 720, frameRate: 60, maxBitrate: 4_000_000, label: "720p • 60 FPS (Fluida)" },
+  "1080p30": { width: 1920, height: 1080, frameRate: 30, maxBitrate: 4_500_000, label: "1080p • 30 FPS (HD)" },
+  "1080p60": { width: 1920, height: 1080, frameRate: 60, maxBitrate: 7_500_000, label: "1080p • 60 FPS (Máxima)" },
+};
+
 export class RtcManager {
   constructor({ onScreenStreamsChanged, onSpeakingChanged, sendSignal }) {
     this.onScreenStreamsChanged = onScreenStreamsChanged;
@@ -15,15 +22,25 @@ export class RtcManager {
     this.channelId = null;
     this.localAudioStream = null;
     this.localScreenStream = null;
+    this.screenQuality = "720p30";
+
     this.muted = false;
     this.deafened = false;
+    this.pttEnabled = false;
+    this.pttActive = false;
+    this.inputDeviceId = localStorage.getItem("sherex_input_device") || "";
+    this.outputDeviceId = localStorage.getItem("sherex_output_device") || "";
 
     // peerId -> RTCPeerConnection
     this.peers = new Map();
-    // peerId -> MediaStream (remote audio/video)
+    // peerId -> MediaStream
     this.remoteStreams = new Map();
     // peerId -> HTMLAudioElement
     this.audioElements = new Map();
+    // peerId -> { ctx, gainNode, source }
+    this.peerGains = new Map();
+    // peerId -> volume percentage (0..200)
+    this.peerVolumes = new Map();
 
     this._audioCtx = null;
     this._vadTimer = null;
@@ -40,19 +57,59 @@ export class RtcManager {
     this.deafened = deafened;
 
     if (!this.localAudioStream) {
-      try {
-        this.localAudioStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
-        this.applyMuteState();
-        this._startVoiceActivityDetection();
-      } catch (err) {
-        console.warn("Microfone indisponível, entrando apenas para ouvir:", err);
+      await this._acquireMic();
+    }
+  }
+
+  async _acquireMic() {
+    try {
+      const audioConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      };
+      if (this.inputDeviceId) {
+        audioConstraints.deviceId = { exact: this.inputDeviceId };
+      }
+      this.localAudioStream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: false,
+      });
+      this.applyMuteState();
+      this._startVoiceActivityDetection();
+    } catch (err) {
+      console.warn("Microfone indisponível, entrando apenas para ouvir:", err);
+    }
+  }
+
+  async setInputDevice(deviceId) {
+    this.inputDeviceId = deviceId || "";
+    localStorage.setItem("sherex_input_device", this.inputDeviceId);
+    if (!this.channelId) return;
+
+    if (this.localAudioStream) {
+      this._stopVoiceActivityDetection();
+      this.localAudioStream.getTracks().forEach((t) => t.stop());
+      this.localAudioStream = null;
+    }
+    await this._acquireMic();
+    if (this.localAudioStream) {
+      const newTrack = this.localAudioStream.getAudioTracks()[0];
+      if (newTrack) {
+        for (const pc of this.peers.values()) {
+          const sender = pc.getSenders().find((s) => s.track && s.track.kind === "audio");
+          if (sender) await sender.replaceTrack(newTrack);
+        }
+      }
+    }
+  }
+
+  async setOutputDevice(deviceId) {
+    this.outputDeviceId = deviceId || "";
+    localStorage.setItem("sherex_output_device", this.outputDeviceId);
+    for (const audio of this.audioElements.values()) {
+      if (typeof audio.setSinkId === "function" && this.outputDeviceId) {
+        audio.setSinkId(this.outputDeviceId).catch(() => {});
       }
     }
   }
@@ -66,6 +123,11 @@ export class RtcManager {
     }
     this.peers.clear();
     this.remoteStreams.clear();
+
+    for (const g of this.peerGains.values()) {
+      g.ctx.close().catch(() => {});
+    }
+    this.peerGains.clear();
 
     for (const audio of this.audioElements.values()) {
       audio.srcObject = null;
@@ -93,22 +155,64 @@ export class RtcManager {
     for (const audio of this.audioElements.values()) {
       audio.muted = deafened;
     }
+    for (const [peerId, g] of this.peerGains.entries()) {
+      const vol = deafened ? 0 : (this.getPeerVolume(peerId) / 100);
+      g.gainNode.gain.value = vol;
+    }
+  }
+
+  setPushToTalk(enabled) {
+    this.pttEnabled = Boolean(enabled);
+    this.applyMuteState();
+  }
+
+  setPttActive(active) {
+    this.pttActive = Boolean(active);
+    this.applyMuteState();
   }
 
   applyMuteState() {
     if (!this.localAudioStream) return;
-    const enabled = !this.muted && !this.deafened;
+    let enabled = !this.muted && !this.deafened;
+    if (this.pttEnabled && !this.pttActive) {
+      enabled = false;
+    }
     this.localAudioStream.getAudioTracks().forEach((t) => {
       t.enabled = enabled;
     });
   }
 
-  async startScreenShare() {
+  getPeerVolume(peerId) {
+    return this.peerVolumes.has(peerId) ? this.peerVolumes.get(peerId) : 100;
+  }
+
+  setPeerVolume(peerId, percent) {
+    const clamped = Math.max(0, Math.min(200, Number(percent)));
+    this.peerVolumes.set(peerId, clamped);
+    const g = this.peerGains.get(peerId);
+    if (g) {
+      g.gainNode.gain.value = this.deafened ? 0 : clamped / 100;
+    } else {
+      const audio = this.audioElements.get(peerId);
+      if (audio) audio.volume = Math.min(1, clamped / 100);
+    }
+  }
+
+  async startScreenShare(presetKey = "720p30") {
     if (!this.channelId) return false;
-    if (this.localScreenStream) return true;
+    this.screenQuality = SCREEN_QUALITY_PRESETS[presetKey] ? presetKey : "720p30";
+    const preset = SCREEN_QUALITY_PRESETS[this.screenQuality];
+
+    if (this.localScreenStream) {
+      await this.stopScreenShare(true);
+    }
 
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 30 },
+      video: {
+        width: { ideal: preset.width },
+        height: { ideal: preset.height },
+        frameRate: { ideal: preset.frameRate, max: preset.frameRate },
+      },
       audio: true,
     });
     this.localScreenStream = stream;
@@ -120,14 +224,31 @@ export class RtcManager {
       };
     }
 
-    // Add screen tracks to all active peer connections and renegotiate
     for (const [peerId, pc] of this.peers.entries()) {
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      for (const track of stream.getTracks()) {
+        const sender = pc.addTrack(track, stream);
+        if (track.kind === "video") {
+          await this._applyVideoBitrate(sender, preset.maxBitrate);
+        }
+      }
       await this._createAndSendOffer(peerId, pc);
     }
 
     this.onScreenStreamsChanged();
     return true;
+  }
+
+  async _applyVideoBitrate(sender, maxBitrate) {
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = maxBitrate;
+      await sender.setParameters(params);
+    } catch {
+      // Some browsers restrict setParameters before negotiation completes
+    }
   }
 
   async stopScreenShare(renegotiate = true) {
@@ -155,14 +276,12 @@ export class RtcManager {
     if (!this.channelId) return;
     const activeIds = new Set(participants.map((p) => p.user_id));
 
-    // Close peers that left
     for (const peerId of Array.from(this.peers.keys())) {
       if (!activeIds.has(peerId)) {
         this._removePeer(peerId);
       }
     }
 
-    // Connect to peers we don't have yet (deterministic initiator: smaller user_id)
     for (const p of participants) {
       if (p.user_id === this.myUserId) continue;
       if (!this.peers.has(p.user_id) && this.myUserId < p.user_id) {
@@ -215,7 +334,13 @@ export class RtcManager {
       this.localAudioStream.getTracks().forEach((t) => pc.addTrack(t, this.localAudioStream));
     }
     if (this.localScreenStream) {
-      this.localScreenStream.getTracks().forEach((t) => pc.addTrack(t, this.localScreenStream));
+      const preset = SCREEN_QUALITY_PRESETS[this.screenQuality];
+      for (const t of this.localScreenStream.getTracks()) {
+        const sender = pc.addTrack(t, this.localScreenStream);
+        if (t.kind === "video" && preset) {
+          this._applyVideoBitrate(sender, preset.maxBitrate);
+        }
+      }
     }
 
     pc.onicecandidate = (ev) => {
@@ -229,16 +354,7 @@ export class RtcManager {
       this.remoteStreams.set(peerId, stream);
 
       if (ev.track.kind === "audio") {
-        let audio = this.audioElements.get(peerId);
-        if (!audio) {
-          audio = document.createElement("audio");
-          audio.autoplay = true;
-          audio.playsInline = true;
-          document.getElementById("rtc-audio-container").appendChild(audio);
-          this.audioElements.set(peerId, audio);
-        }
-        audio.srcObject = stream;
-        audio.muted = this.deafened;
+        this._attachRemoteAudio(peerId, stream);
       }
 
       ev.track.onended = () => {
@@ -256,6 +372,38 @@ export class RtcManager {
     return pc;
   }
 
+  _attachRemoteAudio(peerId, stream) {
+    let audio = this.audioElements.get(peerId);
+    if (!audio) {
+      audio = document.createElement("audio");
+      audio.autoplay = true;
+      audio.playsInline = true;
+      document.getElementById("rtc-audio-container").appendChild(audio);
+      this.audioElements.set(peerId, audio);
+      if (typeof audio.setSinkId === "function" && this.outputDeviceId) {
+        audio.setSinkId(this.outputDeviceId).catch(() => {});
+      }
+    }
+
+    // Use Web Audio GainNode to allow 0%-200% per-user volume
+    try {
+      if (!this.peerGains.has(peerId)) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const gCtx = new AudioCtx();
+        const source = gCtx.createMediaStreamSource(stream);
+        const gainNode = gCtx.createGain();
+        gainNode.gain.value = this.deafened ? 0 : this.getPeerVolume(peerId) / 100;
+        source.connect(gainNode);
+        gainNode.connect(gCtx.destination);
+        this.peerGains.set(peerId, { ctx: gCtx, source, gainNode });
+        audio.muted = true; // Output handled by GainNode
+      }
+    } catch {
+      audio.srcObject = stream;
+      audio.muted = this.deafened;
+    }
+  }
+
   async _createAndSendOffer(peerId, pc) {
     try {
       const offer = await pc.createOffer();
@@ -271,6 +419,11 @@ export class RtcManager {
     if (pc) pc.close();
     this.peers.delete(peerId);
     this.remoteStreams.delete(peerId);
+    const g = this.peerGains.get(peerId);
+    if (g) {
+      g.ctx.close().catch(() => {});
+      this.peerGains.delete(peerId);
+    }
     const audio = this.audioElements.get(peerId);
     if (audio) {
       audio.srcObject = null;
@@ -291,7 +444,8 @@ export class RtcManager {
       const data = new Uint8Array(analyser.frequencyBinCount);
 
       this._vadTimer = setInterval(() => {
-        if (this.muted || this.deafened) {
+        const blocked = this.muted || this.deafened || (this.pttEnabled && !this.pttActive);
+        if (blocked) {
           if (this._lastSpeaking) {
             this._lastSpeaking = false;
             this.onSpeakingChanged(false);

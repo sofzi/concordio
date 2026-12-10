@@ -109,8 +109,48 @@ class SherexSmokeTest(unittest.TestCase):
             headers=h_bob,
         )
         self.assertEqual(msg.status_code, 200)
+        msg_id = msg.json()["id"]
+
+        # Reply, edit, react, delete
+        reply = self.client.post(
+            f"/api/channels/{ch['id']}/messages",
+            json={"content": "Top!", "reply_to_id": msg_id},
+            headers=h_alice,
+        )
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.json()["reply_to"]["content"], "Primeiro clip!")
+
+        edited = self.client.patch(
+            f"/api/channels/{ch['id']}/messages/{msg_id}",
+            json={"content": "Primeiro clip editado!"},
+            headers=h_bob,
+        )
+        self.assertEqual(edited.status_code, 200)
+
+        react = self.client.post(
+            f"/api/messages/{msg_id}/reactions",
+            json={"emoji": "🔥"},
+            headers=h_alice,
+        )
+        self.assertEqual(react.status_code, 200)
+        self.assertEqual(react.json()["reactions"][0]["count"], 1)
+
         hist = self.client.get(f"/api/channels/{ch['id']}/messages", headers=h_alice).json()
-        self.assertEqual(hist[-1]["content"], "Primeiro clip!")
+        self.assertEqual(hist[0]["content"], "Primeiro clip editado!")
+
+        deleted = self.client.delete(
+            f"/api/channels/{ch['id']}/messages/{msg_id}", headers=h_bob
+        )
+        self.assertEqual(deleted.status_code, 200)
+
+        # Update server name (owner only)
+        srv_upd = self.client.patch(
+            f"/api/servers/{srv['id']}",
+            json={"name": "Squad Pro"},
+            headers=h_alice,
+        )
+        self.assertEqual(srv_upd.status_code, 200)
+        self.assertEqual(srv_upd.json()["name"], "Squad Pro")
 
         # 5. WebSocket voice join/leave
         voice_ch = next(c for c in srv["channels"] if c["type"] == "voice")

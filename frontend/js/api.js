@@ -55,10 +55,16 @@ export const api = {
   getDmMessages: (friendId) => apiRequest(`/api/dms/${friendId}/messages`),
   sendDmMessage: (friendId, body) =>
     apiRequest(`/api/dms/${friendId}/messages`, { method: "POST", body: JSON.stringify(body) }),
+  editDmMessage: (friendId, msgId, content) =>
+    apiRequest(`/api/dms/${friendId}/messages/${msgId}`, { method: "PATCH", body: JSON.stringify({ content }) }),
+  deleteDmMessage: (friendId, msgId) =>
+    apiRequest(`/api/dms/${friendId}/messages/${msgId}`, { method: "DELETE" }),
 
   getServers: () => apiRequest("/api/servers"),
   createServer: (name, icon_color) =>
     apiRequest("/api/servers", { method: "POST", body: JSON.stringify({ name, icon_color }) }),
+  updateServer: (serverId, body) =>
+    apiRequest(`/api/servers/${serverId}`, { method: "PATCH", body: JSON.stringify(body) }),
   joinServer: (invite_code) =>
     apiRequest("/api/servers/join", { method: "POST", body: JSON.stringify({ invite_code }) }),
   createChannel: (serverId, name, type) =>
@@ -67,6 +73,12 @@ export const api = {
   getChannelMessages: (channelId) => apiRequest(`/api/channels/${channelId}/messages`),
   sendChannelMessage: (channelId, body) =>
     apiRequest(`/api/channels/${channelId}/messages`, { method: "POST", body: JSON.stringify(body) }),
+  editChannelMessage: (channelId, msgId, content) =>
+    apiRequest(`/api/channels/${channelId}/messages/${msgId}`, { method: "PATCH", body: JSON.stringify({ content }) }),
+  deleteChannelMessage: (channelId, msgId) =>
+    apiRequest(`/api/channels/${channelId}/messages/${msgId}`, { method: "DELETE" }),
+  toggleReaction: (msgId, emoji) =>
+    apiRequest(`/api/messages/${msgId}/reactions`, { method: "POST", body: JSON.stringify({ emoji }) }),
 
   uploadFile: (file) => {
     const fd = new FormData();

@@ -162,6 +162,7 @@ def init_db() -> None:
                 content TEXT NOT NULL DEFAULT '',
                 attachment_url TEXT DEFAULT '',
                 attachment_name TEXT DEFAULT '',
+                reply_to_id TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 edited_at TEXT DEFAULT '',
                 FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE,
@@ -178,12 +179,37 @@ def init_db() -> None:
                 content TEXT NOT NULL DEFAULT '',
                 attachment_url TEXT DEFAULT '',
                 attachment_name TEXT DEFAULT '',
+                reply_to_id TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
+                edited_at TEXT DEFAULT '',
                 FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE,
                 FOREIGN KEY(receiver_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
             CREATE INDEX IF NOT EXISTS idx_dm_pair_time
                 ON dm_messages(sender_id, receiver_id, created_at);
+
+            CREATE TABLE IF NOT EXISTS message_reactions (
+                message_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                emoji TEXT NOT NULL,
+                PRIMARY KEY(message_id, user_id, emoji),
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
+
+        conn.commit()
+
+        # Safe additive migrations for existing databases (SQLite & PostgreSQL)
+        migrations = [
+            "ALTER TABLE messages ADD COLUMN reply_to_id TEXT DEFAULT ''",
+            "ALTER TABLE dm_messages ADD COLUMN reply_to_id TEXT DEFAULT ''",
+            "ALTER TABLE dm_messages ADD COLUMN edited_at TEXT DEFAULT ''",
+        ]
+        for stmt in migrations:
+            try:
+                conn.execute(stmt)
+                conn.commit()
+            except Exception:
+                conn.rollback()

@@ -21,6 +21,13 @@ class ProfileUpdateRequest(BaseModel):
     status: Optional[Literal["online", "idle", "dnd", "invisible"]] = None
     custom_status: Optional[str] = Field(None, max_length=80)
     avatar_color: Optional[str] = Field(None, max_length=16)
+    avatar_url: Optional[str] = Field(None, max_length=300)
+
+
+class ServerUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=60)
+    icon_color: Optional[str] = Field(None, max_length=16)
+    icon_url: Optional[str] = Field(None, max_length=300)
 
 
 class FriendRequestCreate(BaseModel):
@@ -45,3 +52,12 @@ class MessageCreateRequest(BaseModel):
     content: str = Field("", max_length=4000)
     attachment_url: Optional[str] = Field("", max_length=300)
     attachment_name: Optional[str] = Field("", max_length=180)
+    reply_to_id: Optional[str] = Field("", max_length=64)
+
+
+class MessageUpdateRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class ReactionToggleRequest(BaseModel):
+    emoji: str = Field(..., min_length=1, max_length=16)
