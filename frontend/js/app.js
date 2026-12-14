@@ -181,7 +181,11 @@ function connectWebSocket() {
       }
       return;
     }
-    await handleWsEvent(data);
+    try {
+      await handleWsEvent(data);
+    } catch (err) {
+      console.error("WS event error:", err, data?.type);
+    }
   };
 
   ws.onclose = () => {
@@ -238,6 +242,12 @@ function setBoundedCache(map, key, val, maxEntries = 30) {
 function upsertIncomingMessage(msg) {
   if (state.messages.some((m) => m.id === msg.id)) return;
   const senderId = msg.author_id || msg.sender_id;
+  if (state.typingUsers.has(senderId)) {
+    const t = state.typingUsers.get(senderId);
+    clearTimeout(t.timeout);
+    state.typingUsers.delete(senderId);
+    renderTypingIndicator();
+  }
   const tempIdx = state.messages.findIndex(
     (m) =>
       String(m.id).startsWith("temp-") &&

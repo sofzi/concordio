@@ -357,6 +357,7 @@ def ensure_default_hub_and_join(conn, user_id: str) -> None:
             """,
             (hub["id"], user_id, now),
         )
+        invalidate_server_members_cache(hub["id"])
 
 
 @app.on_event("startup")
@@ -2291,11 +2292,9 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                         "role_name": mem.get("role_name", ""),
                         "role_color": mem.get("role_color", ""),
                     }
-                    asyncio.create_task(
-                        manager.broadcast_to_users(
-                            get_server_member_ids(srv_id),
-                            {"type": "channel_message", "message": msg},
-                        )
+                    await manager.broadcast_to_users(
+                        get_server_member_ids(srv_id),
+                        {"type": "channel_message", "message": msg},
                     )
                 elif dm_uid:
                     def _check_dm_allowed():
@@ -2361,10 +2360,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                         "avatar_color": user["avatar_color"],
                         "avatar_url": user.get("avatar_url", ""),
                     }
-                    asyncio.create_task(
-                        manager.broadcast_to_users(
-                            [user_id, dm_uid], {"type": "dm_message", "message": msg}
-                        )
+                    await manager.broadcast_to_users(
+                        [user_id, dm_uid], {"type": "dm_message", "message": msg}
                     )
                     asyncio.create_task(asyncio.to_thread(_save_dm_safe))
                 continue
