@@ -596,38 +596,96 @@ $("auth-form").addEventListener("submit", async (e) => {
   }
 });
 
-async function bootstrap() {
+function showLanding() {
+  $("landing-screen")?.classList.remove("hidden");
+  $("auth-screen")?.classList.add("hidden");
+  $("app-shell")?.classList.add("hidden");
+  const hasToken = Boolean(getToken());
+  if ($("landing-login-btn")) {
+    $("landing-login-btn").textContent = hasToken ? "Abrir Sherex" : "Entrar";
+  }
+}
+
+function showAuth(registerMode = false) {
+  state.isRegisterMode = !registerMode;
+  toggleAuthMode();
+  $("landing-screen")?.classList.add("hidden");
+  $("auth-screen")?.classList.remove("hidden");
+  $("app-shell")?.classList.add("hidden");
+  if (location.pathname !== "/login") {
+    history.pushState({}, "", "/login");
+  }
+}
+
+$("auth-back-home-btn")?.addEventListener("click", () => {
+  history.pushState({}, "", "/");
+  showLanding();
+});
+
+$("landing-login-btn")?.addEventListener("click", () => {
+  if (getToken() && state.user) enterApp();
+  else if (getToken()) bootstrap(true);
+  else showAuth(false);
+});
+
+$("landing-open-btn")?.addEventListener("click", () => {
+  if (getToken() && state.user) enterApp();
+  else if (getToken()) bootstrap(true);
+  else showAuth(false);
+});
+
+$("landing-register-btn")?.addEventListener("click", () => showAuth(true));
+$("landing-footer-btn")?.addEventListener("click", () => {
+  if (getToken() && state.user) enterApp();
+  else showAuth(true);
+});
+
+async function bootstrap(forceEnter = false) {
   const params = new URLSearchParams(location.search);
   const inv = params.get("invite");
   if (inv) {
     localStorage.setItem("sherex_pending_invite", inv.trim().toUpperCase());
     history.replaceState({}, "", location.pathname);
+    forceEnter = true;
   }
 
   const token = getToken();
   if (!token) {
-    $("auth-screen").classList.remove("hidden");
-    $("app-shell").classList.add("hidden");
+    if (location.pathname === "/login") showAuth(false);
+    else showLanding();
     return;
   }
+
+  if (!forceEnter && location.pathname === "/") {
+    showLanding();
+    try {
+      state.user = await api.me();
+    } catch {
+      // Ignore if offline
+    }
+    return;
+  }
+
   try {
     state.user = await api.me();
     await enterApp();
   } catch (err) {
     if (err && err.status === 401) {
       setToken("");
-      $("auth-screen").classList.remove("hidden");
-      $("app-shell").classList.add("hidden");
+      showAuth(false);
     } else {
-      // Temporary network/wake error: retry instead of logging user out
-      setTimeout(bootstrap, 2500);
+      setTimeout(() => bootstrap(forceEnter), 2500);
     }
   }
 }
 
 async function enterApp() {
+  $("landing-screen")?.classList.add("hidden");
   $("auth-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
+  if (location.pathname !== "/app") {
+    history.pushState({}, "", "/app");
+  }
 
   const pendingInvite = localStorage.getItem("sherex_pending_invite");
   if (pendingInvite) {

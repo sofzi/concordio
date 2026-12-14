@@ -10,12 +10,82 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/discord.css?v=20261214l" />
+  <link rel="stylesheet" href="/static/css/discord.css?v=20261214m" />
 </head>
 <body>
+  <!-- Landing / Homepage (Discord-style) -->
+  <div id="landing-screen" class="landing-screen hidden">
+    <header class="landing-nav">
+      <div class="landing-nav-inner">
+        <a href="/" class="landing-brand">
+          <img src="/static/icon.svg" alt="Sherex" />
+          <span>Sherex</span>
+        </a>
+        <nav class="landing-links">
+          <a href="#recursos">Recursos</a>
+          <a href="#seguranca">Segurança</a>
+          <a href="#baixar">Baixar</a>
+        </nav>
+        <button type="button" id="landing-login-btn" class="landing-pill-btn">Entrar</button>
+      </div>
+    </header>
+
+    <section class="landing-hero">
+      <div class="landing-hero-inner">
+        <h1>IMAGINE UM LUGAR...</h1>
+        <p>
+          Onde você e seus amigos têm um espaço próprio para conversar por voz, transmitir tela em até
+          1080p 60fps, organizar servidores e mandar mensagens em tempo real — direto do navegador ou do celular.
+        </p>
+        <div class="landing-hero-actions">
+          <button type="button" id="landing-open-btn" class="landing-cta-white">Abrir Sherex no navegador</button>
+          <button type="button" id="landing-register-btn" class="landing-cta-dark">Criar conta grátis</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="recursos" class="landing-section">
+      <div class="landing-grid">
+        <div class="landing-feature">
+          <h3>Servidores e Canais</h3>
+          <p>Crie servidores com código ou link de convite, separe canais de texto e voz e personalize cargos e cores.</p>
+        </div>
+        <div class="landing-feature">
+          <h3>Calls e Lives em Alta Qualidade</h3>
+          <p>Chamadas de voz e privadas com WebRTC P2P, câmera, tela cheia, volume individual até 200% e Push-to-Talk.</p>
+        </div>
+        <div class="landing-feature">
+          <h3>Chat Rápido e Completo</h3>
+          <p>Mensagens instantâneas, respostas, reações, fixadas, Markdown, busca com Ctrl+F e envio de imagens.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="seguranca" class="landing-section alt">
+      <div class="landing-grid">
+        <div class="landing-feature">
+          <h3>Privado para sua Galera</h3>
+          <p>DMs e chamadas privadas liberadas apenas entre amigos adicionados, com proteção contra acessos indevidos.</p>
+        </div>
+        <div class="landing-feature" id="baixar">
+          <h3>PC e Celular</h3>
+          <p>Instale como aplicativo no celular ou Chrome/Edge em 1 clique, com layout responsivo dedicado para mobile.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="landing-footer">
+      <div class="landing-footer-inner">
+        <span style="font-weight:700;font-size:18px">Sherex</span>
+        <button type="button" id="landing-footer-btn" class="btn-blurple">Começar agora</button>
+      </div>
+    </footer>
+  </div>
+
   <!-- Auth Screen -->
-  <div id="auth-screen" class="auth-screen">
+  <div id="auth-screen" class="auth-screen hidden">
     <div class="auth-card">
+      <button type="button" id="auth-back-home-btn" class="link-btn" style="margin:0 0 10px;font-size:13px">← Voltar ao início</button>
       <div class="auth-logo">
         <img src="/static/icon.svg" alt="Sherex" class="auth-logo-img" />
         <span>Sherex</span>
@@ -193,6 +263,6 @@
   <!-- Hidden audio elements container for WebRTC streams -->
   <div id="rtc-audio-container" class="hidden"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261214l"></script>
+  <script type="module" src="/static/js/app.js?v=20261214m"></script>
 </body>
 </html>

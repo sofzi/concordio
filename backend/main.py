@@ -1828,6 +1828,8 @@ app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 
 @app.get("/")
+@app.get("/app")
+@app.get("/login")
 async def serve_index() -> FileResponse:
     return FileResponse(
         FRONTEND_DIR / "index.html",
