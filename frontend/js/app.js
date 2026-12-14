@@ -1,4 +1,5 @@
 import { api, getToken, setToken } from "./api.js";
+import { icons } from "./icons.js";
 import { RtcManager, SCREEN_QUALITY_PRESETS } from "./rtc.js";
 import { sounds } from "./sounds.js";
 
@@ -650,7 +651,7 @@ function renderSidebar() {
     const pendingCount = state.friendsData.incoming.length;
     let html = `
       <div class="channel-item ${!state.activeDmUserId ? "active" : ""}" id="nav-friends-btn">
-        <span class="channel-hash">👋</span>
+        <span class="channel-hash icon-inline">${icons.friends}</span>
         <span>Amigos</span>
         ${pendingCount ? `<span class="unread-badge">${pendingCount}</span>` : ""}
       </div>
@@ -690,7 +691,7 @@ function renderSidebar() {
   $("sidebar-title").textContent = srv.name;
   actionBtn.classList.remove("hidden");
   actionBtn.title = "Configurações e Convite do Servidor";
-  actionBtn.textContent = "⚙️";
+  actionBtn.innerHTML = icons.settings;
   actionBtn.onclick = () => openServerSettingsModal(srv);
 
   const textChannels = srv.channels.filter((c) => c.type === "text");
@@ -725,7 +726,7 @@ function renderSidebar() {
     const participants = (srv.voice_states && srv.voice_states[ch.id]) || [];
     html += `
       <div class="channel-item ${active}" data-voice-ch="${ch.id}">
-        <span class="channel-hash">🔊</span>
+        <span class="channel-hash icon-inline">${icons.speaker}</span>
         <span>${escapeHtml(ch.name)}</span>
       </div>
       <div class="voice-participants-list">
@@ -737,7 +738,7 @@ function renderSidebar() {
               ${escapeHtml(initials(p.display_name))}
             </div>
             <span>${escapeHtml(p.display_name)}</span>
-            ${p.muted ? '<span title="Mutado">🔇</span>' : ""}
+            ${p.muted ? `<span class="icon-inline" title="Mutado" style="color:var(--red)">${icons.micOff}</span>` : ""}
             ${p.screen_sharing ? '<span class="live-badge">AO VIVO</span>' : ""}
           </div>
         `
@@ -820,7 +821,7 @@ function findChannelById(channelId) {
 
 function renderMainHeader() {
   const header = $("main-header");
-  const menuBtnHtml = `<button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" title="Abrir menu">☰</button>`;
+  const menuBtnHtml = `<button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" title="Abrir menu">${icons.menu}</button>`;
 
   if (state.viewMode === "home") {
     if (state.activeDmUserId) {
@@ -832,7 +833,7 @@ function renderMainHeader() {
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(friend ? friend.display_name : "DM")}</span>
         </div>
         <div>
-          <button type="button" class="btn-blurple btn-sm" id="dm-private-call-btn">📞 Ligar</button>
+          <button type="button" class="btn-blurple btn-sm icon-inline" id="dm-private-call-btn">${icons.phone} <span>Ligar</span></button>
         </div>
       `;
       $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
@@ -846,7 +847,7 @@ function renderMainHeader() {
     header.innerHTML = `
       <div class="header-left">
         ${menuBtnHtml}
-        <span style="flex-shrink:0">👋 Amigos</span>
+        <span class="icon-inline" style="flex-shrink:0">${icons.friends} <span>Amigos</span></span>
         <div class="header-tabs">
           <button type="button" class="tab-btn ${state.homeTab === "online" ? "active" : ""}" data-htab="online">Online</button>
           <button type="button" class="tab-btn ${state.homeTab === "all" ? "active" : ""}" data-htab="all">Todos</button>
@@ -877,9 +878,9 @@ function renderMainHeader() {
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(ch ? ch.name : "canal")}</span>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-      <button type="button" class="btn-ghost btn-sm" id="open-pins-btn" title="Mensagens Fixadas">📌</button>
-      <button type="button" class="btn-ghost btn-sm" id="copy-invite-header-btn" title="Copiar link de convite">🔗</button>
-      <button type="button" class="icon-btn" id="toggle-members-btn" title="Lista de Membros">👥</button>
+      <button type="button" class="btn-ghost btn-sm icon-inline" id="open-pins-btn" title="Mensagens Fixadas">${icons.pin} <span class="btn-label-desktop">Fixadas</span></button>
+      <button type="button" class="btn-ghost btn-sm icon-inline" id="copy-invite-header-btn" title="Copiar link de convite">${icons.link} <span class="btn-label-desktop">Convite: <strong>${escapeHtml(srv?.invite_code || "")}</strong></span></button>
+      <button type="button" class="icon-btn" id="toggle-members-btn" title="Lista de Membros">${icons.members}</button>
     </div>
   `;
   $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
@@ -1033,9 +1034,9 @@ function renderFriendsView(container) {
                     ? `<button type="button" class="btn-green btn-sm" data-accept-friend="${u.id}">Aceitar</button>
                        <button type="button" class="btn-ghost btn-sm" data-remove-friend="${u.id}">Recusar</button>`
                     : `<button type="button" class="btn-ghost btn-sm" data-remove-friend="${u.id}">Cancelar</button>`
-                  : `<button type="button" class="icon-btn" data-open-dm="${u.id}" title="Mensagem">💬</button>
-                     <button type="button" class="icon-btn" data-call-friend="${u.id}" title="Ligar">📞</button>
-                     <button type="button" class="icon-btn danger" data-remove-friend="${u.id}" title="Remover amigo">✕</button>`
+                  : `<button type="button" class="icon-btn" data-open-dm="${u.id}" title="Mensagem">${icons.chat}</button>
+                     <button type="button" class="icon-btn" data-call-friend="${u.id}" title="Ligar">${icons.phone}</button>
+                     <button type="button" class="icon-btn danger" data-remove-friend="${u.id}" title="Remover amigo">${icons.close}</button>`
               }
             </div>
           </div>
@@ -1089,11 +1090,11 @@ function renderChatView(container) {
       </div>
       <form class="chat-input-box" id="chat-form">
         <label class="icon-btn" title="Enviar imagem ou arquivo" style="cursor:pointer">
-          ➕
+          ${icons.plusCircle}
           <input type="file" id="chat-file-input" class="hidden" />
         </label>
         <input type="text" id="chat-input" placeholder="${placeholder}" autocomplete="off" />
-        <button type="button" id="emoji-toggle-btn" class="icon-btn" title="Emojis">😀</button>
+        <button type="button" id="emoji-toggle-btn" class="icon-btn" title="Emojis">${icons.smile}</button>
         <button type="submit" class="btn-blurple btn-sm">Enviar</button>
       </form>
     </div>
@@ -1180,7 +1181,7 @@ function renderReplyBanner() {
   banner.classList.remove("hidden");
   banner.innerHTML = `
     <span>Respondendo a <strong>${escapeHtml(state.replyTo.display_name)}</strong></span>
-    <button type="button" id="cancel-reply-btn" class="icon-btn" title="Cancelar">✕</button>
+    <button type="button" id="cancel-reply-btn" class="icon-btn" title="Cancelar">${icons.close}</button>
   `;
   $("cancel-reply-btn")?.addEventListener("click", () => {
     state.replyTo = null;
@@ -1227,7 +1228,7 @@ function renderChatMessages(scrollBottom = false) {
       : "";
 
     const replyHtml = m.reply_to
-      ? `<div class="msg-reply-ref">↩️ <strong>${escapeHtml(m.reply_to.display_name)}</strong>: ${escapeHtml(m.reply_to.content || "[anexo]")}</div>`
+      ? `<div class="msg-reply-ref"><span class="icon-inline">${icons.reply}</span> <strong>${escapeHtml(m.reply_to.display_name)}</strong>: ${escapeHtml(m.reply_to.content || "[anexo]")}</div>`
       : "";
 
     const reactions = m.reactions || [];
@@ -1244,16 +1245,16 @@ function renderChatMessages(scrollBottom = false) {
 
     const actionsHtml = `
       <div class="msg-actions">
-        <button type="button" data-reply-msg="${m.id}" title="Responder">↩️</button>
-        <button type="button" data-quick-react="${m.id}" title="Reagir">😀</button>
-        ${!isDm ? `<button type="button" data-pin-msg="${m.id}" title="${m.is_pinned ? "Desafixar" : "Fixar"}">📌</button>` : ""}
-        ${isMine ? `<button type="button" data-edit-msg="${m.id}" title="Editar">✏️</button>` : ""}
-        ${canDelete ? `<button type="button" data-del-msg="${m.id}" title="Apagar">🗑️</button>` : ""}
+        <button type="button" data-reply-msg="${m.id}" title="Responder">${icons.reply}</button>
+        <button type="button" data-quick-react="${m.id}" title="Reagir">${icons.smile}</button>
+        ${!isDm ? `<button type="button" data-pin-msg="${m.id}" title="${m.is_pinned ? "Desafixar" : "Fixar"}">${icons.pin}</button>` : ""}
+        ${isMine ? `<button type="button" data-edit-msg="${m.id}" title="Editar">${icons.edit}</button>` : ""}
+        ${canDelete ? `<button type="button" data-del-msg="${m.id}" title="Apagar">${icons.trash}</button>` : ""}
       </div>
     `;
 
     const editedTag = m.edited_at ? `<span class="msg-edited">(editado)</span>` : "";
-    const pinTag = m.is_pinned ? `<span class="msg-pin-tag">📌 fixada</span>` : "";
+    const pinTag = m.is_pinned ? `<span class="msg-pin-tag icon-inline">${icons.pin} fixada</span>` : "";
     const mentionedClass = isMentioningMe(m.content) ? "mentioned" : "";
     const renderedContent = m.content ? formatMessageText(m.content) : "";
 
@@ -1444,7 +1445,7 @@ async function startDmCall(friend) {
 function openIncomingCallModal(fromUser) {
   if (state.soundsEnabled) sounds.ring();
   openModal(`
-    <h2 class="modal-title">📞 Chamada Recebida</h2>
+    <h2 class="modal-title icon-inline">${icons.phone} <span>Chamada Recebida</span></h2>
     <p class="modal-sub"><strong>${escapeHtml(fromUser.display_name)}</strong> (@${escapeHtml(fromUser.username)}) está te ligando!</p>
     <div class="modal-actions">
       <button type="button" class="btn-danger" id="decline-dm-call-btn">Recusar</button>
@@ -1472,9 +1473,9 @@ function renderVoiceStage() {
 
   const ch = findChannelById(state.voiceChannelId);
   const titleBase = state.voiceChannelId.startsWith("dm:")
-    ? "📞 Chamada Privada"
-    : `🔊 ${ch ? ch.name : "Chamada de Voz"}`;
-  $("voice-stage-title").textContent = `${titleBase}${state.pttEnabled ? ` • PTT (${state.pttKey})` : ""}`;
+    ? `${icons.phone} Chamada Privada`
+    : `${icons.speaker} ${escapeHtml(ch ? ch.name : "Chamada de Voz")}`;
+  $("voice-stage-title").innerHTML = `<span class="icon-inline">${titleBase}${state.pttEnabled ? ` • PTT (${escapeHtml(state.pttKey)})` : ""}</span>`;
 
   let participants = [];
   if (state.voiceChannelId.startsWith("dm:")) {
@@ -1503,16 +1504,16 @@ function renderVoiceStage() {
     tile.appendChild(video);
 
     const label = document.createElement("div");
-    label.className = "voice-tile-name";
-    label.textContent = `${scr.kind === "camera" ? "📷 Câmera" : "🖥️ Live"} de ${owner ? owner.display_name : "Usuário"}`;
+    label.className = "voice-tile-name icon-inline";
+    label.innerHTML = `${scr.kind === "camera" ? icons.camera : icons.screen} <span>${scr.kind === "camera" ? "Câmera" : "Live"} de ${escapeHtml(owner ? owner.display_name : "Usuário")}</span>`;
     tile.appendChild(label);
 
     const actions = document.createElement("div");
     actions.className = "voice-tile-actions";
     const fsBtn = document.createElement("button");
     fsBtn.type = "button";
-    fsBtn.className = "btn-ghost btn-sm";
-    fsBtn.textContent = "⛶ Tela cheia";
+    fsBtn.className = "btn-ghost btn-sm icon-inline";
+    fsBtn.innerHTML = `${icons.fullscreen} <span>Tela cheia</span>`;
     fsBtn.onclick = () => {
       if (tile.requestFullscreen) tile.requestFullscreen().catch(() => {});
     };
@@ -1527,14 +1528,14 @@ function renderVoiceStage() {
     tile.className = `voice-tile ${p.speaking ? "speaking" : ""}`;
     tile.innerHTML = `
       <div class="voice-tile-avatar" style="background:${escapeHtml(p.avatar_color)}">${escapeHtml(initials(p.display_name))}</div>
-      <div class="voice-tile-name">${escapeHtml(p.display_name)} ${p.muted ? "🔇" : ""}</div>
+      <div class="voice-tile-name icon-inline">${escapeHtml(p.display_name)} ${p.muted ? icons.micOff : ""}</div>
     `;
 
     if (p.user_id !== state.user.id) {
       const vol = rtc.getPeerVolume(p.user_id);
       const volWrap = document.createElement("div");
       volWrap.className = "voice-vol-wrap";
-      volWrap.innerHTML = `<span>🔊</span><input type="range" min="0" max="200" value="${vol}" title="Volume: ${vol}%" />`;
+      volWrap.innerHTML = `<span class="icon-inline">${icons.volume}</span><input type="range" min="0" max="200" value="${vol}" title="Volume: ${vol}%" />`;
       const range = volWrap.querySelector("input");
       range.addEventListener("input", (e) => {
         rtc.setPeerVolume(p.user_id, e.target.value);
@@ -1681,7 +1682,7 @@ async function openPinnedMessagesModal() {
   if (!state.activeChannelId) return;
   const pins = await api.getPinnedMessages(state.activeChannelId);
   openModal(`
-    <h2 class="modal-title">📌 Mensagens Fixadas</h2>
+    <h2 class="modal-title icon-inline">${icons.pin} <span>Mensagens Fixadas</span></h2>
     <p class="modal-sub">Mensagens fixadas nunca são apagadas na limpeza automática.</p>
     <div style="max-height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px">
       ${
@@ -1765,14 +1766,14 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
       `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
         <h2 class="modal-title" style="margin:0">Configurações do Sherex</h2>
-        <button type="button" id="close-settings-x" class="icon-btn" title="Fechar">✕</button>
+        <button type="button" id="close-settings-x" class="icon-btn" title="Fechar">${icons.close}</button>
       </div>
       <div class="settings-layout">
         <nav class="settings-nav">
-          <button type="button" class="settings-tab-btn ${activeTab === "profile" ? "active" : ""}" data-stab="profile">👤 Meu Perfil</button>
-          <button type="button" class="settings-tab-btn ${activeTab === "voice" ? "active" : ""}" data-stab="voice">🎙️ Voz e Live</button>
-          <button type="button" class="settings-tab-btn ${activeTab === "chat" ? "active" : ""}" data-stab="chat">💬 Chat e Visual</button>
-          ${srv ? `<button type="button" class="settings-tab-btn ${activeTab === "server" ? "active" : ""}" data-stab="server">🛡️ Servidor</button>` : ""}
+          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "profile" ? "active" : ""}" data-stab="profile">${icons.members} <span>Meu Perfil</span></button>
+          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "voice" ? "active" : ""}" data-stab="voice">${icons.speaker} <span>Voz e Live</span></button>
+          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "chat" ? "active" : ""}" data-stab="chat">${icons.chat} <span>Chat e Visual</span></button>
+          ${srv ? `<button type="button" class="settings-tab-btn icon-inline ${activeTab === "server" ? "active" : ""}" data-stab="server">${icons.settings} <span>Servidor</span></button>` : ""}
           <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--divider)">
             <button type="button" class="btn-danger btn-sm btn-full" id="logout-btn">Sair da Conta</button>
           </div>
@@ -1981,10 +1982,10 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
               .map(
                 (c) => `
               <div class="channel-manage-row" data-mch="${c.id}">
-                <span>${c.type === "voice" ? "🔊" : "#"}</span>
+                <span class="icon-inline">${c.type === "voice" ? icons.speaker : "#"}</span>
                 <input type="text" value="${escapeHtml(c.name)}" />
                 <button type="button" class="btn-ghost btn-sm" data-save-ch="${c.id}">Salvar</button>
-                <button type="button" class="btn-danger btn-sm" data-del-ch="${c.id}">✕</button>
+                <button type="button" class="btn-danger btn-sm" data-del-ch="${c.id}">${icons.close}</button>
               </div>
             `
               )

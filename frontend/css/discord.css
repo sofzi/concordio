@@ -1344,3 +1344,22 @@ button {
     padding: 24px 18px;
   }
 }
+
+.icon-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mobile-backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-backdrop:not(.hidden) {
+    display: block;
+  }
+  .btn-label-desktop {
+    display: none;
+  }
+}
