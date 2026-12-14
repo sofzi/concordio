@@ -58,7 +58,17 @@ export function wsSend(payload) {
 }
 
 export const rtc = new RtcManager({
-  onScreenStreamsChanged: () => ui.renderVoiceStage(),
+  onScreenStreamsChanged: () => {
+    ui.renderVoiceStage();
+    ui.renderUserPanel();
+    if (state.voiceChannelId) {
+      wsSend({
+        type: "voice_state",
+        screen_sharing: Boolean(rtc.localScreenStream),
+        camera_on: Boolean(rtc.localCameraStream),
+      });
+    }
+  },
   onSpeakingChanged: (speaking) => {
     wsSend({ type: "voice_state", speaking });
   },

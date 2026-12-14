@@ -465,6 +465,12 @@ export async function openSettingsModal(initialTab = "account") {
       state.messageCache.clear();
       state.unreadChannels = {};
       state.unreadDms = {};
+      state.viewMode = "home";
+      state.activeServerId = null;
+      state.activeChannelId = null;
+      state.activeDmUserId = null;
+      state.replyTo = null;
+      state.typingUsers.clear();
       if (state.ws) state.ws.close();
       closeFullscreenSettings();
       history.pushState({}, "", "/");

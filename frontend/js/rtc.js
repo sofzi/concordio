@@ -131,6 +131,9 @@ export class RtcManager {
   async setOutputDevice(deviceId) {
     this.outputDeviceId = deviceId || "";
     localStorage.setItem("sherex_output_device", this.outputDeviceId);
+    if (this._sharedOutCtx && typeof this._sharedOutCtx.setSinkId === "function" && this.outputDeviceId) {
+      this._sharedOutCtx.setSinkId(this.outputDeviceId).catch(() => {});
+    }
     for (const audio of this.audioElements.values()) {
       if (typeof audio.setSinkId === "function" && this.outputDeviceId) {
         audio.setSinkId(this.outputDeviceId).catch(() => {});
@@ -574,6 +577,9 @@ export class RtcManager {
         if (!this._sharedOutCtx) {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           this._sharedOutCtx = new AudioCtx();
+          if (typeof this._sharedOutCtx.setSinkId === "function" && this.outputDeviceId) {
+            this._sharedOutCtx.setSinkId(this.outputDeviceId).catch(() => {});
+          }
         }
         if (this._sharedOutCtx.state === "suspended") {
           this._sharedOutCtx.resume().catch(() => {});
