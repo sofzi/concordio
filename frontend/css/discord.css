@@ -1873,3 +1873,131 @@ button {
     padding: 44px 18px 64px;
   }
 }
+
+/* ---------- Polish: Discord Tooltips, Animations, Skeletons, Lightbox & Empty States ---------- */
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.modal-box,
+.profile-popover,
+.context-menu {
+  animation: popIn 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (hover: hover) {
+  .rail-item[data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: fixed;
+    left: 78px;
+    background: var(--bg-floating);
+    color: var(--text-primary);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: var(--shadow-elevation);
+    pointer-events: none;
+    z-index: 120;
+    animation: popIn 0.1s ease-out;
+  }
+}
+
+.msg-attachment img {
+  cursor: zoom-in;
+  transition: opacity 0.15s;
+}
+.msg-attachment img:hover {
+  opacity: 0.92;
+}
+
+.lightbox-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.lightbox-wrap img {
+  max-width: 88vw;
+  max-height: 76dvh;
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.jump-present-btn {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 76px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 16px;
+  box-shadow: var(--shadow-elevation);
+  z-index: 20;
+  animation: popIn 0.15s ease-out;
+}
+.jump-present-btn:hover {
+  background: var(--brand-hover);
+}
+
+@keyframes shimmer {
+  0% { opacity: 0.35; }
+  50% { opacity: 0.7; }
+  100% { opacity: 0.35; }
+}
+
+.skeleton-msg {
+  display: flex;
+  gap: 16px;
+  padding: 10px 16px;
+  animation: shimmer 1.3s infinite ease-in-out;
+}
+.skeleton-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  flex-shrink: 0;
+}
+.skeleton-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 48px 20px;
+  color: var(--text-muted);
+  gap: 10px;
+}
+.empty-state svg {
+  width: 44px;
+  height: 44px;
+  opacity: 0.45;
+}
+.empty-state strong {
+  color: var(--text-secondary);
+  font-size: 15px;
+}

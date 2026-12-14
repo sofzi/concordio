@@ -804,7 +804,7 @@ function renderServerRail() {
   for (const srv of state.servers) {
     const item = document.createElement("div");
     item.className = `rail-item ${state.viewMode === "server" && state.activeServerId === srv.id ? "active" : ""}`;
-    item.title = srv.name;
+    item.dataset.tooltip = srv.name;
     item.innerHTML = `
       <div class="rail-pill"></div>
       <button type="button" class="server-icon" style="background:${escapeHtml(srv.icon_color)}">
@@ -976,7 +976,9 @@ async function selectTextChannel(channelId) {
   state.replyTo = null;
   delete state.unreadChannels[channelId];
   const cacheKey = `ch:${channelId}`;
-  state.messages = state.messageCache.get(cacheKey) || [];
+  const hasCached = state.messageCache.has(cacheKey);
+  state.messages = hasCached ? state.messageCache.get(cacheKey) : [];
+  state.loadingMessages = !hasCached;
   saveNavState();
   closeMobileDrawers();
   renderSidebar();
@@ -985,6 +987,7 @@ async function selectTextChannel(channelId) {
 
   const fresh = await api.getChannelMessages(channelId);
   state.messageCache.set(cacheKey, fresh);
+  state.loadingMessages = false;
   if (state.viewMode === "server" && state.activeChannelId === channelId) {
     state.messages = fresh;
     renderChatMessages(true);
@@ -997,13 +1000,16 @@ async function openDm(friendId) {
   state.replyTo = null;
   delete state.unreadDms[friendId];
   const cacheKey = `dm:${friendId}`;
-  state.messages = state.messageCache.get(cacheKey) || [];
+  const hasCached = state.messageCache.has(cacheKey);
+  state.messages = hasCached ? state.messageCache.get(cacheKey) : [];
+  state.loadingMessages = !hasCached;
   saveNavState();
   closeMobileDrawers();
   renderAll();
 
   const fresh = await api.getDmMessages(friendId);
   state.messageCache.set(cacheKey, fresh);
+  state.loadingMessages = false;
   if (state.viewMode === "home" && state.activeDmUserId === friendId) {
     state.messages = fresh;
     renderChatMessages(true);
@@ -1305,7 +1311,7 @@ function renderFriendsView(container) {
       <div class="friends-section-title">${title}</div>
       ${
         list.length === 0
-          ? `<p style="color:var(--text-muted);margin-top:20px">Ninguém por aqui ainda.</p>`
+          ? `<div class="empty-state">${icons.friends}<strong>Ninguém por aqui ainda</strong><span>Quando você tiver amigos ou pedidos nesta aba, eles aparecerão aqui.</span></div>`
           : list
               .map(
                 (u) => `
@@ -1385,6 +1391,7 @@ function renderChatView(container) {
     <div class="chat-messages" id="chat-messages"></div>
     <div class="typing-indicator" id="typing-indicator"></div>
     <div class="chat-input-wrap chat-input-container">
+      <button type="button" id="jump-present-btn" class="jump-present-btn hidden">Novas mensagens abaixo ↓</button>
       <div id="reply-banner" class="reply-banner hidden"></div>
       <div id="emoji-picker" class="emoji-picker hidden">
         ${EMOJIS.map((em) => `<button type="button" data-pick-emoji="${em}">${em}</button>`).join("")}
@@ -1404,7 +1411,40 @@ function renderChatView(container) {
   renderReplyBanner();
   renderChatMessages(true);
 
+  $("jump-present-btn")?.addEventListener("click", () => {
+    const box = $("chat-messages");
+    if (box) {
+      box.scrollTop = box.scrollHeight;
+      $("jump-present-btn").classList.add("hidden");
+    }
+  });
+
+  $("chat-messages")?.addEventListener("scroll", () => {
+    const box = $("chat-messages");
+    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 90) {
+      $("jump-present-btn")?.classList.add("hidden");
+    }
+  });
+
   const input = $("chat-input");
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowUp" && input.value === "") {
+      const mine = [...state.messages]
+        .reverse()
+        .find((m) => (m.author_id || m.sender_id) === state.user.id && !String(m.id).startsWith("temp-"));
+      if (mine) {
+        e.preventDefault();
+        openEditMessageModal(mine.id);
+      }
+    } else if (e.key === "Escape") {
+      if (state.replyTo) {
+        state.replyTo = null;
+        renderReplyBanner();
+      } else {
+        $("emoji-picker")?.classList.add("hidden");
+      }
+    }
+  });
   let lastTypingSent = 0;
   input.addEventListener("input", () => {
     const now = Date.now();
@@ -1532,6 +1572,27 @@ function renderChatMessages(scrollBottom = false) {
   const box = $("chat-messages");
   if (!box) return;
   box.classList.toggle("compact-chat", state.compactChat);
+
+  const prevScrollTop = box.scrollTop;
+  const wasNearBottom =
+    box.scrollHeight <= box.clientHeight ||
+    box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+
+  if (state.loadingMessages && state.messages.length === 0) {
+    box.innerHTML = Array.from({ length: 4 })
+      .map(
+        (_, i) => `
+      <div class="skeleton-msg">
+        <div class="skeleton-circle"></div>
+        <div class="skeleton-lines">
+          <div class="skeleton-line" style="width:${25 + (i % 2) * 15}%"></div>
+          <div class="skeleton-line" style="width:${60 + (i % 3) * 12}%"></div>
+        </div>
+      </div>`
+      )
+      .join("");
+    return;
+  }
 
   const isDm = state.viewMode === "home";
   const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
@@ -1706,8 +1767,36 @@ function renderChatMessages(scrollBottom = false) {
     });
   });
 
+  box.querySelectorAll(".msg-attachment img").forEach((img) => {
+    img.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const src = img.getAttribute("src") || "";
+      openModal(
+        `
+        <div class="lightbox-wrap">
+          <img src="${escapeHtml(src)}" alt="${escapeHtml(img.alt || "")}" />
+          <div style="display:flex;gap:10px">
+            <a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="text-decoration:none">Abrir original</a>
+            <button type="button" class="btn-blurple btn-sm" id="close-lightbox-btn">Fechar</button>
+          </div>
+        </div>
+      `,
+        true
+      );
+      $("close-lightbox-btn")?.addEventListener("click", closeModal);
+    });
+  });
+
   if (scrollBottom) {
-    box.scrollTop = box.scrollHeight;
+    if (wasNearBottom || prevScrollTop === 0) {
+      box.scrollTop = box.scrollHeight;
+      $("jump-present-btn")?.classList.add("hidden");
+    } else {
+      box.scrollTop = prevScrollTop;
+      $("jump-present-btn")?.classList.remove("hidden");
+    }
+  } else {
+    box.scrollTop = prevScrollTop;
   }
 }
 

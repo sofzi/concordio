@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/discord.css?v=20261214m" />
+  <link rel="stylesheet" href="/static/css/discord.css?v=20261214n" />
 </head>
 <body>
   <!-- Landing / Homepage (Discord-style) -->
@@ -132,7 +132,7 @@
     <div id="left-drawer" class="left-drawer">
     <!-- 1. Server Rail -->
     <nav class="server-rail" aria-label="Servidores">
-      <div class="rail-item active" id="home-rail-btn" title="Mensagens Diretas e Amigos">
+      <div class="rail-item active" id="home-rail-btn" data-tooltip="Mensagens Diretas">
         <div class="rail-pill"></div>
         <button type="button" class="server-icon home-icon">
           <svg width="28" height="20" viewBox="0 0 28 20" fill="currentColor">
@@ -144,7 +144,7 @@
       <div class="rail-divider"></div>
       <div id="server-list" class="server-list"></div>
 
-      <div class="rail-item" title="Criar ou entrar em um servidor">
+      <div class="rail-item" data-tooltip="Adicionar Servidor">
         <button type="button" id="add-server-btn" class="server-icon action-icon">+</button>
       </div>
     </nav>
@@ -263,6 +263,6 @@
   <!-- Hidden audio elements container for WebRTC streams -->
   <div id="rtc-audio-container" class="hidden"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261214m"></script>
+  <script type="module" src="/static/js/app.js?v=20261214n"></script>
 </body>
 </html>
