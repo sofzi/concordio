@@ -162,6 +162,21 @@ function serverIconInner(srv) {
   return escapeHtml(initials(srv?.name || "?"));
 }
 
+function formatDateDivider(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = (a, b) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(d, now)) return "Hoje";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(d, yesterday)) return "Ontem";
+  return d.toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric" });
+}
+
 function formatTime(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -1418,12 +1433,20 @@ function renderChatMessages(scrollBottom = false) {
 
   let prevAuthor = null;
   let prevTime = 0;
+  let prevDayKey = "";
 
   for (const m of state.messages) {
     const authorId = m.author_id || m.sender_id;
     const isMine = authorId === state.user.id;
     const canDelete = isMine || (!isDm && isSrvOwner);
-    const msgTime = new Date(m.created_at).getTime();
+    const dObj = new Date(m.created_at);
+    const msgTime = dObj.getTime();
+    const dayKey = `${dObj.getFullYear()}-${dObj.getMonth()}-${dObj.getDate()}`;
+    if (dayKey !== prevDayKey) {
+      html += `<div class="date-divider"><span>${escapeHtml(formatDateDivider(m.created_at))}</span></div>`;
+      prevDayKey = dayKey;
+      prevAuthor = null;
+    }
     const compact = !m.reply_to && prevAuthor === authorId && msgTime - prevTime < 5 * 60 * 1000;
     prevAuthor = authorId;
     prevTime = msgTime;
