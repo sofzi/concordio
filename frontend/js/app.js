@@ -1870,40 +1870,64 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
     (state.viewMode === "server" ? state.servers.find((s) => s.id === state.activeServerId) : null);
   let activeTab = initialTab === "server" && !srv ? "profile" : initialTab;
 
+  const closeSettingsScreen = () => {
+    const fs = $("fullscreen-settings");
+    if (fs) {
+      fs.classList.add("hidden");
+      fs.innerHTML = "";
+    }
+    window.removeEventListener("keydown", onEscSettings);
+  };
+
+  const onEscSettings = (e) => {
+    if (e.key === "Escape") closeSettingsScreen();
+  };
+  window.addEventListener("keydown", onEscSettings);
+
   const renderSettingsModal = () => {
     const isOwner = srv && srv.owner_id === state.user.id;
-    openModal(
-      `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-        <h2 class="modal-title" style="margin:0">Configurações do Sherex</h2>
-        <button type="button" id="close-settings-x" class="icon-btn" title="Fechar">${icons.close}</button>
+    const fs = $("fullscreen-settings");
+    closeMobileDrawers();
+    closeModal();
+    fs.innerHTML = `
+      <nav class="fs-settings-sidebar">
+        <div class="fs-settings-cat">CONFIGURAÇÕES DE USUÁRIO</div>
+        <button type="button" class="settings-tab-btn icon-inline ${activeTab === "profile" ? "active" : ""}" data-stab="profile">${icons.members} <span>Minha Conta</span></button>
+        <div class="fs-settings-cat">CONFIGURAÇÕES DO APP</div>
+        <button type="button" class="settings-tab-btn icon-inline ${activeTab === "voice" ? "active" : ""}" data-stab="voice">${icons.speaker} <span>Voz e Vídeo</span></button>
+        <button type="button" class="settings-tab-btn icon-inline ${activeTab === "chat" ? "active" : ""}" data-stab="chat">${icons.chat} <span>Aparência e Chat</span></button>
+        ${
+          srv
+            ? `<div class="fs-settings-cat">SERVIDOR</div>
+               <button type="button" class="settings-tab-btn icon-inline ${activeTab === "server" ? "active" : ""}" data-stab="server">${icons.settings} <span>${escapeHtml(srv.name)}</span></button>`
+            : ""
+        }
+        <div style="margin-top:auto;padding-top:14px;border-top:1px solid var(--divider)">
+          <button type="button" class="btn-danger btn-sm btn-full" id="logout-btn">Sair da Conta</button>
+        </div>
+      </nav>
+      <div class="fs-settings-main">
+        <div class="fs-settings-content" id="settings-pane"></div>
+        <div class="fs-settings-close-col">
+          <button type="button" class="fs-esc-btn" id="close-settings-x" title="Fechar (ESC)">
+            <span class="fs-esc-circle">${icons.close}</span>
+            <span>ESC</span>
+          </button>
+        </div>
       </div>
-      <div class="settings-layout">
-        <nav class="settings-nav">
-          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "profile" ? "active" : ""}" data-stab="profile">${icons.members} <span>Meu Perfil</span></button>
-          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "voice" ? "active" : ""}" data-stab="voice">${icons.speaker} <span>Voz e Live</span></button>
-          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "chat" ? "active" : ""}" data-stab="chat">${icons.chat} <span>Chat e Visual</span></button>
-          ${srv ? `<button type="button" class="settings-tab-btn icon-inline ${activeTab === "server" ? "active" : ""}" data-stab="server">${icons.settings} <span>Servidor</span></button>` : ""}
-          <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--divider)">
-            <button type="button" class="btn-danger btn-sm btn-full" id="logout-btn">Sair da Conta</button>
-          </div>
-        </nav>
-        <div class="settings-pane" id="settings-pane"></div>
-      </div>
-    `,
-      true
-    );
+    `;
+    fs.classList.remove("hidden");
 
-    $("close-settings-x").addEventListener("click", closeModal);
+    $("close-settings-x").addEventListener("click", closeSettingsScreen);
     $("logout-btn").addEventListener("click", () => {
       leaveVoiceChannel();
       setToken("");
       state.user = null;
       if (state.ws) state.ws.close();
-      closeModal();
+      closeSettingsScreen();
       bootstrap();
     });
-    $("modal-box").querySelectorAll("[data-stab]").forEach((btn) => {
+    fs.querySelectorAll("[data-stab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeTab = btn.dataset.stab;
         renderSettingsModal();

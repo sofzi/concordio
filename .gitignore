@@ -11,6 +11,7 @@ env/
 *.sqlite3
 uploads/
 .secret
+.local_tests/
 
 # Build / Desktop
 dist/

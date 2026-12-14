@@ -1467,3 +1467,94 @@ button {
 .status-menu-dot.idle { background: var(--yellow); }
 .status-menu-dot.dnd { background: var(--red); }
 .status-menu-dot.invisible { background: var(--gray-offline); }
+
+/* ---------- Fullscreen Discord Settings ---------- */
+.fullscreen-settings {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  background: var(--bg-primary);
+}
+.fs-settings-sidebar {
+  width: 260px;
+  background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+  padding: 48px 14px 24px 24px;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+.fs-settings-cat {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding: 12px 10px 6px;
+}
+.fs-settings-main {
+  flex: 1;
+  min-width: 0;
+  padding: 48px 40px;
+  overflow-y: auto;
+  display: flex;
+  gap: 32px;
+}
+.fs-settings-content {
+  width: 100%;
+  max-width: 620px;
+}
+.fs-settings-close-col {
+  flex-shrink: 0;
+}
+.fs-esc-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.fs-esc-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s, color 0.15s;
+}
+.fs-esc-btn:hover .fs-esc-circle,
+.fs-esc-btn:hover {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+@media (max-width: 768px) {
+  .fullscreen-settings {
+    flex-direction: column;
+  }
+  .fs-settings-sidebar {
+    width: 100%;
+    padding: 12px;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--divider);
+  }
+  .fs-settings-cat {
+    display: none;
+  }
+  .fs-settings-main {
+    padding: 16px;
+    flex-direction: column-reverse;
+    gap: 12px;
+  }
+  .fs-settings-close-col {
+    display: flex;
+    justify-content: flex-end;
+  }
+}
