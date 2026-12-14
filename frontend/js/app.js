@@ -2309,11 +2309,13 @@ bootstrap();
             <label for="set-ptt" style="margin:0;cursor:pointer">Ativar Push-to-Talk</label>
             <button type="button" id="record-ptt-btn" class="btn-ghost btn-sm" style="margin-left:auto">Tecla: ${escapeHtml(state.pttKey)}</button>
           </div>
-          <div class="modal-actions">
+          <div class="modal-actions" style="justify-content:space-between">
+            <button type="button" id="test-sound-btn" class="btn-ghost btn-sm">Testar Som de Call</button>
             <button type="submit" class="btn-blurple">Salvar Voz e Live</button>
           </div>
         </form>
       `;
+      $("test-sound-btn").addEventListener("click", () => sounds.join());
       $("record-ptt-btn").addEventListener("click", () => {
         const btn = $("record-ptt-btn");
         btn.textContent = "Pressione uma tecla...";

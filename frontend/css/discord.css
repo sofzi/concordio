@@ -1682,3 +1682,12 @@ button {
     padding-bottom: 10px;
   }
 }
+
+/* ---------- Speaking Ring & Voice Tile Polish ---------- */
+.voice-mini-avatar.speaking {
+  box-shadow: 0 0 0 2px var(--green), 0 0 8px rgba(35, 165, 90, 0.55);
+}
+
+.voice-tile.speaking .voice-tile-avatar {
+  box-shadow: 0 0 0 3px var(--green), 0 0 14px rgba(35, 165, 90, 0.5);
+}
