@@ -1024,35 +1024,64 @@ function openUserProfileCard(userObj) {
   const isFriend = state.friendsData.friends.some((f) => f.id === userObj.id);
   const statusLabels = { online: "Online", idle: "Ausente", dnd: "Não Perturbe", offline: "Offline", invisible: "Offline" };
   const st = userObj.effective_status || userObj.status || "offline";
+  const bannerColor = escapeHtml(userObj.avatar_color || "#5865F2");
+  const noteKey = `sherex_note_${userObj.id}`;
+  const savedNote = localStorage.getItem(noteKey) || "";
+  const memberSince = userObj.created_at
+    ? new Date(userObj.created_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })
+    : "Membro do Sherex";
 
   openModal(`
-    <div style="margin:-24px -24px 0">
-      <div class="profile-pop-banner" style="background:${escapeHtml(userObj.avatar_color || "#5865F2")};height:76px;border-radius:8px 8px 0 0"></div>
-      <div class="profile-pop-avatar-wrap" style="width:82px;height:82px;margin:-41px 0 10px 20px">
-        <div class="avatar" style="background:${escapeHtml(userObj.avatar_color || "#5865F2")};font-size:28px">${avatarInner(userObj)}</div>
-        <span class="status-dot ${st}" style="width:18px;height:18px"></span>
+    <div class="dc-user-card" style="margin:-24px;width:calc(100% + 48px);max-width:none;border:none">
+      <div class="dc-user-card-banner" style="background:${bannerColor}"></div>
+      <div class="dc-user-card-avatar-wrap">
+        <div class="avatar" style="background:${bannerColor}">${avatarInner(userObj)}</div>
+        <span class="status-dot ${st}"></span>
       </div>
-    </div>
-    <div style="padding:4px 0 6px">
-      <div style="font-size:20px;font-weight:700;color:${userObj.role_color ? escapeHtml(userObj.role_color) : "var(--text-primary)"}">
-        ${escapeHtml(userObj.display_name)}${userObj.role_name ? `<span class="role-badge">${escapeHtml(userObj.role_name)}</span>` : ""}
-      </div>
-      <div style="font-size:13px;color:var(--text-muted);margin-bottom:10px">@${escapeHtml(userObj.username)} • ${statusLabels[st] || "Offline"}</div>
-      ${userObj.custom_status ? `<div style="background:var(--bg-tertiary);padding:8px 10px;border-radius:6px;font-size:13px;margin-bottom:12px">${escapeHtml(userObj.custom_status)}</div>` : ""}
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <div class="dc-user-card-inner">
+        <div class="dc-user-card-name" style="color:${userObj.role_color ? escapeHtml(userObj.role_color) : "var(--text-primary)"}">${escapeHtml(userObj.display_name)}</div>
+        <div class="dc-user-card-handle">@${escapeHtml(userObj.username)} • ${statusLabels[st] || "Offline"}</div>
+        ${userObj.custom_status ? `<div style="margin-top:8px;font-size:13px;color:var(--text-secondary)">${escapeHtml(userObj.custom_status)}</div>` : ""}
+        <div style="height:1px;background:var(--divider);margin:12px 0"></div>
+        <div class="dc-card-subhead">MEMBRO DESDE</div>
+        <div style="font-size:12px;color:var(--text-secondary)">${escapeHtml(memberSince)}</div>
+        ${
+          userObj.role_name
+            ? `<div class="dc-card-subhead">CARGOS</div>
+               <div><span class="dc-role-pill"><span class="dc-role-dot" style="background:${escapeHtml(userObj.role_color || "#99AAB5")}"></span>${escapeHtml(userObj.role_name)}</span></div>`
+            : ""
+        }
+        <div class="dc-card-subhead">NOTA</div>
+        <input type="text" class="dc-note-input" id="card-note-input" maxlength="200" placeholder="Clique para adicionar uma nota" value="${escapeHtml(savedNote)}" />
         ${
           isMe
-            ? `<button type="button" class="btn-blurple btn-sm" id="card-edit-me-btn">Editar Perfil</button>`
+            ? `<div style="display:flex;gap:8px;margin-top:12px">
+                 <button type="button" class="btn-blurple btn-sm w-full" id="card-edit-me-btn">Editar Perfil</button>
+                 <button type="button" class="btn-ghost btn-sm" id="card-close-btn">Fechar</button>
+               </div>`
             : isFriend
-            ? `<button type="button" class="btn-blurple btn-sm icon-inline" id="card-dm-btn">${icons.chat} <span>Enviar Mensagem</span></button>
-               <button type="button" class="btn-green btn-sm icon-inline" id="card-call-btn">${icons.phone} <span>Ligar</span></button>`
-            : `<button type="button" class="btn-green btn-sm" id="card-add-friend-btn">Adicionar Amigo</button>`
+            ? `<form id="card-quick-dm-form">
+                 <input type="text" class="dc-quick-dm-input" id="card-quick-dm-input" placeholder="Conversar com @${escapeHtml(userObj.username)}" autocomplete="off" />
+               </form>
+               <div style="display:flex;gap:8px;margin-top:10px">
+                 <button type="button" class="btn-green btn-sm icon-inline" style="flex:1" id="card-call-btn">${icons.phone} <span>Ligar</span></button>
+                 <button type="button" class="btn-ghost btn-sm icon-inline" style="flex:1" id="card-dm-btn">${icons.chat} <span>Abrir Chat</span></button>
+                 <button type="button" class="btn-ghost btn-sm" id="card-close-btn">Fechar</button>
+               </div>`
+            : `<div style="display:flex;gap:8px;margin-top:12px">
+                 <button type="button" class="btn-green btn-sm" style="flex:1" id="card-add-friend-btn">Adicionar Amigo</button>
+                 <button type="button" class="btn-ghost btn-sm" id="card-close-btn">Fechar</button>
+               </div>`
         }
-        <button type="button" class="btn-ghost btn-sm" id="card-close-btn">Fechar</button>
       </div>
     </div>
   `);
 
+  $("card-note-input")?.addEventListener("input", (e) => {
+    const val = e.target.value;
+    if (val) localStorage.setItem(noteKey, val);
+    else localStorage.removeItem(noteKey);
+  });
   $("card-close-btn")?.addEventListener("click", closeModal);
   $("card-edit-me-btn")?.addEventListener("click", () => {
     closeModal();
@@ -1061,6 +1090,22 @@ function openUserProfileCard(userObj) {
   $("card-dm-btn")?.addEventListener("click", () => {
     closeModal();
     openDm(userObj.id);
+  });
+  $("card-quick-dm-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = $("card-quick-dm-input")?.value.trim();
+    if (!text) {
+      closeModal();
+      openDm(userObj.id);
+      return;
+    }
+    try {
+      await api.sendDm(userObj.id, text);
+      closeModal();
+      openDm(userObj.id);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   });
   $("card-call-btn")?.addEventListener("click", () => {
     closeModal();

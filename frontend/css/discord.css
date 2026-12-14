@@ -2018,3 +2018,287 @@ button {
   justify-content: center;
   padding: 10px 16px 4px;
 }
+
+/* ---------- Authentic Discord Settings & Profile Card Styling ---------- */
+.fs-settings-sidebar {
+  flex: 1 0 218px;
+  display: flex;
+  justify-content: flex-end;
+  padding: 60px 8px 60px 20px;
+  width: auto;
+}
+
+.fs-settings-nav-inner {
+  width: 192px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fs-settings-main {
+  flex: 1 1 800px;
+  padding: 60px 40px 80px;
+}
+
+.fs-settings-content {
+  max-width: 680px;
+}
+
+.dc-section-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 20px;
+}
+
+.dc-account-card {
+  background: #1E1F22;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--divider);
+}
+
+.dc-account-banner {
+  height: 100px;
+  background: var(--brand);
+}
+
+.dc-account-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 0 16px 16px;
+  gap: 12px;
+}
+
+.dc-account-identity {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.dc-account-avatar-wrap {
+  position: relative;
+  width: 86px;
+  height: 86px;
+  margin-top: -36px;
+  border-radius: 50%;
+  border: 6px solid #1E1F22;
+  background: #1E1F22;
+  flex-shrink: 0;
+}
+.dc-account-avatar-wrap .avatar {
+  font-size: 28px;
+}
+.dc-account-avatar-wrap .status-dot {
+  width: 20px;
+  height: 20px;
+  border-width: 4px;
+  right: -2px;
+  bottom: -2px;
+}
+
+.dc-account-fields {
+  margin: 0 16px 16px;
+  background: #2B2D31;
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.dc-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dc-field-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+.dc-field-val {
+  font-size: 15px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.dc-profile-split {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 24px;
+  align-items: start;
+}
+
+/* Discord User Popout Card */
+.dc-user-card {
+  width: 100%;
+  max-width: 340px;
+  background: #232428;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: var(--shadow-elevation);
+  border: 1px solid var(--divider);
+  margin: 0 auto;
+}
+.dc-user-card-banner {
+  height: 76px;
+  background: var(--brand);
+}
+.dc-user-card-avatar-wrap {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  margin: -41px 0 8px 16px;
+  border-radius: 50%;
+  border: 6px solid #232428;
+  background: #232428;
+}
+.dc-user-card-avatar-wrap .avatar {
+  font-size: 28px;
+}
+.dc-user-card-avatar-wrap .status-dot {
+  width: 18px;
+  height: 18px;
+  border-width: 3.5px;
+  right: -1px;
+  bottom: -1px;
+}
+.dc-user-card-inner {
+  margin: 8px 16px 16px;
+  background: #111214;
+  border-radius: 8px;
+  padding: 12px;
+}
+.dc-user-card-name {
+  font-size: 19px;
+  font-weight: 700;
+}
+.dc-user-card-handle {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.dc-card-subhead {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  letter-spacing: 0.04em;
+  margin: 10px 0 6px;
+}
+.dc-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: #232428;
+  border: 1px solid var(--divider);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.dc-role-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.dc-note-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 4px 0;
+}
+.dc-note-input:focus {
+  background: #1E1F22;
+  padding: 5px 6px;
+  border-radius: 4px;
+}
+.dc-quick-dm-input {
+  width: 100%;
+  background: #2B2D31;
+  border: 1px solid var(--divider);
+  border-radius: 4px;
+  padding: 9px 10px;
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+  margin-top: 10px;
+}
+.dc-quick-dm-input:focus {
+  border-color: var(--brand);
+}
+
+/* Discord Toggle Switch */
+.dc-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--divider);
+  gap: 16px;
+}
+.dc-switch {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.dc-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.dc-switch-slider {
+  position: absolute;
+  inset: 0;
+  background: #80848E;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.dc-switch-slider::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 3px;
+  top: 3px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+.dc-switch input:checked + .dc-switch-slider {
+  background: var(--green);
+}
+.dc-switch input:checked + .dc-switch-slider::before {
+  transform: translateX(16px);
+}
+
+@media (max-width: 768px) {
+  .fs-settings-sidebar {
+    flex: 0 0 auto;
+    justify-content: flex-start;
+    padding: 10px 12px;
+  }
+  .fs-settings-nav-inner {
+    width: auto;
+    flex-direction: row;
+  }
+  .fs-settings-main {
+    padding: 16px;
+  }
+  .dc-profile-split {
+    grid-template-columns: 1fr;
+  }
+  .dc-account-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
