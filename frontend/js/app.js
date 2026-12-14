@@ -685,6 +685,51 @@ function renderAll() {
   renderVoiceStage();
   renderMainBody();
   renderMembersSidebar();
+  renderMobileBottomNav();
+}
+
+function renderMobileBottomNav() {
+  const nav = $("mobile-bottom-nav");
+  if (!nav) return;
+  const inServer = state.viewMode === "server";
+  const inDm = state.viewMode === "home" && Boolean(state.activeDmUserId);
+  const inFriends = state.viewMode === "home" && !state.activeDmUserId;
+
+  nav.innerHTML = `
+    <button type="button" class="mobile-nav-btn ${inServer ? "active" : ""}" id="mnav-servers">
+      ${icons.speaker}<span>Servidores</span>
+    </button>
+    <button type="button" class="mobile-nav-btn ${inDm ? "active" : ""}" id="mnav-dms">
+      ${icons.chat}<span>Mensagens</span>
+    </button>
+    <button type="button" class="mobile-nav-btn ${inFriends ? "active" : ""}" id="mnav-friends">
+      ${icons.friends}<span>Amigos</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" id="mnav-you">
+      ${icons.members}<span>Você</span>
+    </button>
+  `;
+
+  $("mnav-servers").onclick = () => {
+    if (state.viewMode !== "server" && state.servers.length > 0) {
+      selectServer(state.servers[0].id);
+    }
+    openLeftDrawer();
+  };
+  $("mnav-dms").onclick = () => {
+    state.viewMode = "home";
+    renderAll();
+    openLeftDrawer();
+  };
+  $("mnav-friends").onclick = () => {
+    state.viewMode = "home";
+    state.activeDmUserId = null;
+    closeMobileDrawers();
+    renderAll();
+  };
+  $("mnav-you").onclick = () => {
+    openSettingsModal("profile");
+  };
 }
 
 function renderServerRail() {
