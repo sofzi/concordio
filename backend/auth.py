@@ -93,8 +93,9 @@ def get_user_by_id(user_id: str) -> Optional[dict]:
     with db_session() as conn:
         row = conn.execute(
             """
-            SELECT id, username, display_name, email, avatar_color, avatar_url,
-                   status, custom_status, created_at
+            SELECT id, username, display_name, email, password_hash,
+                   avatar_color, avatar_url, banner_url, about_me, pronouns,
+                   status, custom_status, allow_friend_requests, allow_dms, created_at
             FROM users
             WHERE id = ?
             """,

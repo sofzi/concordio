@@ -266,6 +266,24 @@ class SherexSmokeTest(unittest.TestCase):
         )
         self.assertEqual(bad_upload.status_code, 400)
 
+        # Profile bio/pronouns & security update (password verification)
+        prof_upd = self.client.patch(
+            "/api/auth/me",
+            json={"about_me": "Bio teste", "pronouns": "ele/dele"},
+            headers=headers,
+        )
+        self.assertEqual(prof_upd.status_code, 200)
+        me_check = self.client.get("/api/auth/me", headers=headers).json()
+        self.assertEqual(me_check["about_me"], "Bio teste")
+        self.assertEqual(me_check["pronouns"], "ele/dele")
+        self.assertNotIn("password_hash", me_check)
+        sec_bad = self.client.post(
+            "/api/auth/security",
+            json={"current_password": "wrongpass", "new_email": "x@y.com"},
+            headers=headers,
+        )
+        self.assertEqual(sec_bad.status_code, 403)
+
         # Fake image magic bytes must be rejected
         fake_png = self.client.post(
             "/api/upload",
