@@ -88,6 +88,12 @@ class SherexSmokeTest(unittest.TestCase):
         dm_hist = self.client.get(f"/api/dms/{alice_id}/messages", headers=h_bob).json()
         self.assertEqual(dm_hist[-1]["content"], "Salve Bob!")
 
+        dm_search = self.client.get(
+            f"/api/dms/{alice_id}/messages/search?q=Salve", headers=h_bob
+        )
+        self.assertEqual(dm_search.status_code, 200)
+        self.assertEqual(len(dm_search.json()), 1)
+
         # 4. Create server, join by invite, create channel, send message
         srv = self.client.post(
             "/api/servers", json={"name": "Squad", "icon_color": "#23A55A"}, headers=h_alice

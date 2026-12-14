@@ -1004,11 +1004,13 @@ function renderMainHeader() {
           <span style="color:var(--text-muted)">@</span>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(friend ? friend.display_name : "DM")}</span>
         </div>
-        <div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button type="button" class="btn-ghost btn-sm icon-inline" id="open-search-btn" title="Buscar (Ctrl+F)">${icons.search} <span class="btn-label-desktop">Buscar</span></button>
           <button type="button" class="btn-blurple btn-sm icon-inline" id="dm-private-call-btn">${icons.phone} <span>Ligar</span></button>
         </div>
       `;
       $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
+      $("open-search-btn")?.addEventListener("click", openSearchModal);
       $("dm-private-call-btn")?.addEventListener("click", () => {
         if (friend) startDmCall(friend);
       });
@@ -1050,12 +1052,14 @@ function renderMainHeader() {
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(ch ? ch.name : "canal")}</span>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+      <button type="button" class="btn-ghost btn-sm icon-inline" id="open-search-btn" title="Buscar (Ctrl+F)">${icons.search} <span class="btn-label-desktop">Buscar</span></button>
       <button type="button" class="btn-ghost btn-sm icon-inline" id="open-pins-btn" title="Mensagens Fixadas">${icons.pin} <span class="btn-label-desktop">Fixadas</span></button>
       <button type="button" class="btn-ghost btn-sm icon-inline" id="copy-invite-header-btn" title="Copiar link de convite">${icons.link} <span class="btn-label-desktop">Convite: <strong>${escapeHtml(srv?.invite_code || "")}</strong></span></button>
       <button type="button" class="icon-btn" id="toggle-members-btn" title="Lista de Membros">${icons.members}</button>
     </div>
   `;
   $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
+  $("open-search-btn")?.addEventListener("click", openSearchModal);
   $("open-pins-btn")?.addEventListener("click", () => openPinnedMessagesModal());
   $("copy-invite-header-btn")?.addEventListener("click", () => {
     const invUrl = `${location.origin}/?invite=${srv?.invite_code || ""}`;
@@ -2236,6 +2240,76 @@ function openMessageContextMenu(m, x, y) {
   });
 }
 
+function openSearchModal() {
+  const isDm = state.viewMode === "home";
+  if (isDm && !state.activeDmUserId) return;
+  if (!isDm && !state.activeChannelId) return;
+
+  openModal(
+    `
+    <h2 class="modal-title icon-inline">${icons.search} <span>Buscar Mensagens</span></h2>
+    <form id="search-msgs-form" style="display:flex;gap:8px;margin-top:12px">
+      <input type="text" id="search-msgs-input" placeholder="Digite palavras-chave..." required style="flex:1;background:var(--bg-tertiary);border:none;border-radius:4px;padding:10px 12px;color:var(--text-primary);font-size:15px;outline:none" />
+      <button type="submit" class="btn-blurple btn-sm">Buscar</button>
+    </form>
+    <div id="search-results-box" style="margin-top:14px;max-height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
+      <p style="color:var(--text-muted);font-size:13px">Digite algo para pesquisar nesta conversa.</p>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="close-search-btn">Fechar</button>
+    </div>
+  `,
+    true
+  );
+
+  $("close-search-btn").onclick = closeModal;
+  $("search-msgs-input").focus();
+
+  $("search-msgs-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("search-msgs-input").value.trim();
+    if (!q) return;
+    const box = $("search-results-box");
+    box.innerHTML = `<p style="color:var(--text-muted);font-size:13px">Buscando...</p>`;
+    try {
+      const results = isDm
+        ? await api.searchDmMessages(state.activeDmUserId, q)
+        : await api.searchChannelMessages(state.activeChannelId, q);
+      if (results.length === 0) {
+        box.innerHTML = `<p style="color:var(--text-muted);font-size:13px">Nenhuma mensagem encontrada para "${escapeHtml(q)}".</p>`;
+        return;
+      }
+      box.innerHTML = results
+        .map(
+          (m) => `
+          <div style="background:var(--bg-secondary);padding:10px 12px;border-radius:6px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+              <strong>${escapeHtml(m.display_name)}</strong>
+              <span style="color:var(--text-muted)">${formatDateDivider(m.created_at)} ${formatTime(m.created_at)}</span>
+            </div>
+            <div style="font-size:14px">${formatMessageText(m.content || "")}</div>
+          </div>
+        `
+        )
+        .join("");
+    } catch (err) {
+      box.innerHTML = `<p style="color:var(--red);font-size:13px">${escapeHtml(err.message)}</p>`;
+    }
+  });
+}
+
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    const inChat =
+      (state.viewMode === "server" && state.activeChannelId) ||
+      (state.viewMode === "home" && state.activeDmUserId);
+    if (inChat && $("fullscreen-settings")?.classList.contains("hidden")) {
+      e.preventDefault();
+      openSearchModal();
+    }
+  }
+});
+
 bootstrap();
     });
     fs.querySelectorAll("[data-stab]").forEach((btn) => {
@@ -2744,5 +2818,75 @@ function openMessageContextMenu(m, x, y) {
     else await api.deleteChannelMessage(state.activeChannelId, m.id);
   });
 }
+
+function openSearchModal() {
+  const isDm = state.viewMode === "home";
+  if (isDm && !state.activeDmUserId) return;
+  if (!isDm && !state.activeChannelId) return;
+
+  openModal(
+    `
+    <h2 class="modal-title icon-inline">${icons.search} <span>Buscar Mensagens</span></h2>
+    <form id="search-msgs-form" style="display:flex;gap:8px;margin-top:12px">
+      <input type="text" id="search-msgs-input" placeholder="Digite palavras-chave..." required style="flex:1;background:var(--bg-tertiary);border:none;border-radius:4px;padding:10px 12px;color:var(--text-primary);font-size:15px;outline:none" />
+      <button type="submit" class="btn-blurple btn-sm">Buscar</button>
+    </form>
+    <div id="search-results-box" style="margin-top:14px;max-height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
+      <p style="color:var(--text-muted);font-size:13px">Digite algo para pesquisar nesta conversa.</p>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="close-search-btn">Fechar</button>
+    </div>
+  `,
+    true
+  );
+
+  $("close-search-btn").onclick = closeModal;
+  $("search-msgs-input").focus();
+
+  $("search-msgs-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $("search-msgs-input").value.trim();
+    if (!q) return;
+    const box = $("search-results-box");
+    box.innerHTML = `<p style="color:var(--text-muted);font-size:13px">Buscando...</p>`;
+    try {
+      const results = isDm
+        ? await api.searchDmMessages(state.activeDmUserId, q)
+        : await api.searchChannelMessages(state.activeChannelId, q);
+      if (results.length === 0) {
+        box.innerHTML = `<p style="color:var(--text-muted);font-size:13px">Nenhuma mensagem encontrada para "${escapeHtml(q)}".</p>`;
+        return;
+      }
+      box.innerHTML = results
+        .map(
+          (m) => `
+          <div style="background:var(--bg-secondary);padding:10px 12px;border-radius:6px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+              <strong>${escapeHtml(m.display_name)}</strong>
+              <span style="color:var(--text-muted)">${formatDateDivider(m.created_at)} ${formatTime(m.created_at)}</span>
+            </div>
+            <div style="font-size:14px">${formatMessageText(m.content || "")}</div>
+          </div>
+        `
+        )
+        .join("");
+    } catch (err) {
+      box.innerHTML = `<p style="color:var(--red);font-size:13px">${escapeHtml(err.message)}</p>`;
+    }
+  });
+}
+
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    const inChat =
+      (state.viewMode === "server" && state.activeChannelId) ||
+      (state.viewMode === "home" && state.activeDmUserId);
+    if (inChat && $("fullscreen-settings")?.classList.contains("hidden")) {
+      e.preventDefault();
+      openSearchModal();
+    }
+  }
+});
 
 bootstrap();

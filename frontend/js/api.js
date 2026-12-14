@@ -55,6 +55,8 @@ export const api = {
   removeFriend: (id) => apiRequest(`/api/friends/${id}`, { method: "DELETE" }),
 
   getDmMessages: (friendId) => apiRequest(`/api/dms/${friendId}/messages`),
+  searchDmMessages: (friendId, q) =>
+    apiRequest(`/api/dms/${friendId}/messages/search?q=${encodeURIComponent(q)}`),
   sendDmMessage: (friendId, body) =>
     apiRequest(`/api/dms/${friendId}/messages`, { method: "POST", body: JSON.stringify(body) }),
   editDmMessage: (friendId, msgId, content) =>
@@ -84,6 +86,8 @@ export const api = {
     apiRequest(`/api/servers/${serverId}/channels/${channelId}`, { method: "DELETE" }),
 
   getChannelMessages: (channelId) => apiRequest(`/api/channels/${channelId}/messages`),
+  searchChannelMessages: (channelId, q) =>
+    apiRequest(`/api/channels/${channelId}/messages/search?q=${encodeURIComponent(q)}`),
   getRtcConfig: () => apiRequest("/api/rtc/config"),
   getPinnedMessages: (channelId) => apiRequest(`/api/channels/${channelId}/pins`),
   togglePinMessage: (channelId, msgId) =>

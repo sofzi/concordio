@@ -626,6 +626,35 @@ async def get_dm_messages(
         return attach_message_extras(conn, msgs, "dm_messages")
 
 
+@app.get("/api/dms/{friend_id}/messages/search")
+async def search_dm_messages(
+    friend_id: str,
+    q: str = Query(..., min_length=1, max_length=100),
+    current_user: dict = Depends(get_current_user),
+) -> List[dict]:
+    uid = current_user["id"]
+    if not are_friends(uid, friend_id):
+        raise HTTPException(
+            status_code=403, detail="Você só pode buscar DMs de amigos adicionados."
+        )
+    pattern = f"%{q.strip()}%"
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+            FROM dm_messages m
+            JOIN users u ON u.id = m.sender_id
+            WHERE ((m.sender_id = ? AND m.receiver_id = ?)
+                OR (m.sender_id = ? AND m.receiver_id = ?))
+              AND LOWER(m.content) LIKE LOWER(?)
+            ORDER BY m.created_at DESC
+            LIMIT 40
+            """,
+            (uid, friend_id, friend_id, uid, pattern),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 @app.post("/api/dms/{friend_id}/messages")
 async def send_dm_message(
     friend_id: str,
@@ -987,6 +1016,39 @@ async def get_channel_messages(
         ).fetchall()
         msgs = [dict(r) for r in rows]
         return attach_message_extras(conn, msgs, "messages")
+
+
+@app.get("/api/channels/{channel_id}/messages/search")
+async def search_channel_messages(
+    channel_id: str,
+    q: str = Query(..., min_length=1, max_length=100),
+    current_user: dict = Depends(get_current_user),
+) -> List[dict]:
+    pattern = f"%{q.strip()}%"
+    with db_session() as conn:
+        ch = conn.execute(
+            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+        ).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Canal não encontrado.")
+        member = conn.execute(
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            (ch["server_id"], current_user["id"]),
+        ).fetchone()
+        if not member:
+            raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+        rows = conn.execute(
+            """
+            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+            FROM messages m
+            JOIN users u ON u.id = m.author_id
+            WHERE m.channel_id = ? AND LOWER(m.content) LIKE LOWER(?)
+            ORDER BY m.created_at DESC
+            LIMIT 40
+            """,
+            (channel_id, pattern),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 @app.post("/api/channels/{channel_id}/messages")
