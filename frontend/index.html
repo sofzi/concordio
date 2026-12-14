@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/discord.css?v=20261214" />
+  <link rel="stylesheet" href="/static/css/discord.css?v=20261214b" />
 </head>
 <body>
   <!-- Auth Screen -->
@@ -120,7 +120,8 @@
 
       <!-- User Profile Bar -->
       <div class="user-panel">
-        <div class="user-panel-profile" id="user-status-trigger" title="Alterar status">
+        <div id="profile-popover" class="profile-popover hidden"></div>
+        <div class="user-panel-profile" id="user-status-trigger" title="Meu Perfil e Status">
           <div class="avatar-wrap">
             <div class="avatar" id="my-avatar">U</div>
             <span class="status-dot online" id="my-status-dot"></span>
@@ -183,6 +184,6 @@
   <!-- Hidden audio elements container for WebRTC streams -->
   <div id="rtc-audio-container" class="hidden"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261214"></script>
+  <script type="module" src="/static/js/app.js?v=20261214b"></script>
 </body>
 </html>

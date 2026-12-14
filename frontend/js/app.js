@@ -860,6 +860,10 @@ function renderUserPanel() {
   $("my-display-name").textContent = state.user.display_name;
   $("my-username").textContent = state.user.custom_status || `@${state.user.username}`;
 
+  $("mic-btn").innerHTML = state.muted || state.deafened ? icons.micOff : icons.mic;
+  $("deafen-btn").innerHTML = state.deafened ? icons.headphonesOff : icons.headphones;
+  $("settings-btn").innerHTML = icons.settings;
+
   $("mic-btn").classList.toggle("active-danger", state.muted || state.deafened);
   $("deafen-btn").classList.toggle("active-danger", state.deafened);
 
@@ -2185,8 +2189,73 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
   renderSettingsModal();
 }
 
-$("settings-btn").addEventListener("click", () => openSettingsModal("profile"));
+$("settings-btn").addEventListener("click", () => {
+  $("profile-popover")?.classList.add("hidden");
+  openSettingsModal("profile");
+});
 
-$("user-status-trigger").addEventListener("click", () => openSettingsModal("profile"));
+function toggleProfilePopover() {
+  const pop = $("profile-popover");
+  if (!pop || !state.user) return;
+  if (!pop.classList.contains("hidden")) {
+    pop.classList.add("hidden");
+    return;
+  }
+  const u = state.user;
+  pop.innerHTML = `
+    <div class="profile-pop-banner" style="background:${escapeHtml(u.avatar_color || "#5865F2")}"></div>
+    <div class="profile-pop-avatar-wrap">
+      <div class="avatar" style="background:${escapeHtml(u.avatar_color)}">${avatarInner(u)}</div>
+      <span class="status-dot ${u.effective_status || u.status}"></span>
+    </div>
+    <div class="profile-pop-body">
+      <div class="profile-pop-name">${escapeHtml(u.display_name)}</div>
+      <div class="profile-pop-handle">@${escapeHtml(u.username)}</div>
+      <div class="profile-pop-card">
+        <button type="button" class="status-menu-btn" data-quick-status="online"><span class="status-menu-dot online"></span><span>Online</span></button>
+        <button type="button" class="status-menu-btn" data-quick-status="idle"><span class="status-menu-dot idle"></span><span>Ausente</span></button>
+        <button type="button" class="status-menu-btn" data-quick-status="dnd"><span class="status-menu-dot dnd"></span><span>Não Perturbe</span></button>
+        <button type="button" class="status-menu-btn" data-quick-status="invisible"><span class="status-menu-dot invisible"></span><span>Invisível</span></button>
+        <div class="profile-pop-divider"></div>
+        <button type="button" class="status-menu-btn" id="pop-edit-profile-btn">${icons.edit} <span>Editar Perfil</span></button>
+        <button type="button" class="status-menu-btn" id="pop-copy-user-btn">${icons.link} <span>Copiar @usuário</span></button>
+      </div>
+    </div>
+  `;
+  pop.classList.remove("hidden");
+
+  pop.querySelectorAll("[data-quick-status]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const nextStatus = btn.dataset.quickStatus;
+      pop.classList.add("hidden");
+      state.user = await api.updateMe({ status: nextStatus });
+      renderUserPanel();
+    });
+  });
+
+  $("pop-edit-profile-btn")?.addEventListener("click", () => {
+    pop.classList.add("hidden");
+    openSettingsModal("profile");
+  });
+
+  $("pop-copy-user-btn")?.addEventListener("click", () => {
+    navigator.clipboard?.writeText(u.username);
+    pop.classList.add("hidden");
+    showToast(`@${u.username} copiado!`, "success");
+  });
+}
+
+$("user-status-trigger").addEventListener("click", (e) => {
+  e.stopPropagation();
+  toggleProfilePopover();
+});
+
+document.addEventListener("click", (e) => {
+  const pop = $("profile-popover");
+  if (!pop || pop.classList.contains("hidden")) return;
+  if (!pop.contains(e.target) && !$("user-status-trigger").contains(e.target)) {
+    pop.classList.add("hidden");
+  }
+});
 
 bootstrap();

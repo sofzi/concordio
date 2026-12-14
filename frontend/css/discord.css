@@ -1363,3 +1363,107 @@ button {
     display: none;
   }
 }
+
+/* ---------- Discord-style Mini Profile Popover & Unified Icon Buttons ---------- */
+.icon-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.user-panel {
+  position: relative;
+}
+
+.profile-popover {
+  position: absolute;
+  left: 8px;
+  bottom: 60px;
+  width: 286px;
+  background: var(--bg-floating);
+  border-radius: 8px;
+  box-shadow: var(--shadow-elevation);
+  border: 1px solid var(--divider);
+  overflow: hidden;
+  z-index: 80;
+}
+
+.profile-pop-banner {
+  height: 58px;
+  background: var(--brand);
+}
+
+.profile-pop-avatar-wrap {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  margin: -34px 0 8px 14px;
+  border-radius: 50%;
+  border: 5px solid var(--bg-floating);
+  background: var(--bg-floating);
+}
+
+.profile-pop-avatar-wrap .avatar {
+  font-size: 24px;
+}
+
+.profile-pop-avatar-wrap .status-dot {
+  width: 16px;
+  height: 16px;
+  border-width: 3px;
+  right: 0;
+  bottom: 0;
+}
+
+.profile-pop-body {
+  padding: 0 14px 14px;
+}
+
+.profile-pop-card {
+  background: var(--bg-tertiary);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+
+.profile-pop-name {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.profile-pop-handle {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.profile-pop-divider {
+  height: 1px;
+  background: var(--divider);
+  margin: 8px 0;
+}
+
+.status-menu-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  text-align: left;
+}
+.status-menu-btn:hover {
+  background: var(--brand);
+  color: #fff;
+}
+.status-menu-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.status-menu-dot.online { background: var(--green); }
+.status-menu-dot.idle { background: var(--yellow); }
+.status-menu-dot.dnd { background: var(--red); }
+.status-menu-dot.invisible { background: var(--gray-offline); }

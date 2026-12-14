@@ -29,7 +29,13 @@ export const icons = {
 
   trash: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>`,
 
-  micOff: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23A6.9 6.9 0 0 0 19 11zm-4.02.17c0-.06.02-.11.02-.17V5a3 3 0 0 0-6 0v.18l5.98 5.99zM4.27 3 3 4.27l6.01 6.01V11a3 3 0 0 0 4.5 2.6l1.7 1.7A4.93 4.93 0 0 1 12 16a5 5 0 0 1-5-5H5a7 7 0 0 0 6 6.92V21h2v-3.08a6.97 6.97 0 0 0 3.04-1.26L19.73 20 21 18.73 4.27 3z"/></svg>`,
+  mic: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>`,
+
+  micOff: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23A6.9 6.9 0 0 0 19 11zm-4.02.17c0-.06.02-.11.02-.17V5a3 3 0 0 0-6 0v.18l5.98 5.99zM4.27 3 3 4.27l6.01 6.01V11a3 3 0 0 0 4.5 2.6l1.7 1.7A4.93 4.93 0 0 1 12 16a5 5 0 0 1-5-5H5a7 7 0 0 0 6 6.92V21h2v-3.08a6.97 6.97 0 0 0 3.04-1.26L19.73 20 21 18.73 4.27 3z"/></svg>`,
+
+  headphones: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h4v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h4c1.1 0 2-.9 2-2v-7a9 9 0 0 0-9-9z"/></svg>`,
+
+  headphonesOff: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3.27 2 2 3.27l2.9 2.9A8.95 8.95 0 0 0 3 12v7c0 1.1.9 2 2 2h4v-8H5v-1c0-1.58.53-3.04 1.41-4.22l8.59 8.59V21h4c1.1 0 2-.9 2-2v-1.73L21.73 21 23 19.73 3.27 2zM19 12v1h-2.18l3.7 3.7c.31-.83.48-1.74.48-2.7v-2a9 9 0 0 0-12.7-8.21l1.56 1.56A7 7 0 0 1 19 12z"/></svg>`,
 
   screen: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>`,
 
