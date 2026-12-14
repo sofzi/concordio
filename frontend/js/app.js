@@ -940,10 +940,12 @@ function renderMainHeader() {
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <button type="button" class="icon-btn" id="dm-private-call-btn" title="Iniciar chamada de voz">${icons.phone}</button>
+          <button type="button" class="icon-btn" id="open-mentions-btn" title="Caixa de Entrada / Menções">@</button>
           <button type="button" class="header-search-pill" id="open-search-btn" title="Buscar (Ctrl+F)"><span>Buscar</span>${icons.search}</button>
         </div>
       `;
       $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
+      $("open-mentions-btn")?.addEventListener("click", openMentionsModal);
       $("open-search-btn")?.addEventListener("click", openSearchModal);
       $("dm-private-call-btn")?.addEventListener("click", () => {
         if (friend) startDmCall(friend);
@@ -990,10 +992,12 @@ function renderMainHeader() {
       <button type="button" class="icon-btn" id="open-pins-btn" title="Mensagens Fixadas">${icons.pin}</button>
       <button type="button" class="icon-btn" id="copy-invite-header-btn" title="Copiar link de convite (${escapeHtml(srv?.invite_code || "")})">${icons.link}</button>
       <button type="button" class="icon-btn ${state.showMembers ? "is-active" : ""}" id="toggle-members-btn" title="Mostrar/Ocultar Lista de Membros">${icons.members}</button>
+      <button type="button" class="icon-btn" id="open-mentions-btn" title="Caixa de Entrada / Menções" style="font-weight:700">@</button>
       <button type="button" class="header-search-pill" id="open-search-btn" title="Buscar (Ctrl+F)"><span>Buscar</span>${icons.search}</button>
     </div>
   `;
   $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
+  $("open-mentions-btn")?.addEventListener("click", openMentionsModal);
   $("open-search-btn")?.addEventListener("click", openSearchModal);
   $("open-pins-btn")?.addEventListener("click", () => openPinnedMessagesModal());
   $("copy-invite-header-btn")?.addEventListener("click", () => {
@@ -1425,6 +1429,7 @@ function renderChatView(container) {
     <div class="chat-input-wrap chat-input-container">
       <button type="button" id="jump-present-btn" class="jump-present-btn hidden">Novas mensagens abaixo ↓</button>
       <div id="reply-banner" class="reply-banner hidden"></div>
+      <div id="mention-popup" class="mention-popup hidden"></div>
       <div id="emoji-picker" class="emoji-picker hidden">
         ${EMOJIS.map((em) => `<button type="button" data-pick-emoji="${em}">${em}</button>`).join("")}
       </div>
@@ -1459,7 +1464,81 @@ function renderChatView(container) {
   });
 
   const input = $("chat-input");
+  const mPop = $("mention-popup");
+  let mIdx = 0;
+
+  const insertMention = (username) => {
+    const pos = input.selectionStart || input.value.length;
+    const before = input.value.slice(0, pos);
+    const after = input.value.slice(pos);
+    const replaced = before.replace(/@([a-zA-Z0-9_.-]*)$/, `@${username} `);
+    input.value = replaced + after;
+    mPop?.classList.add("hidden");
+    input.focus();
+  };
+
+  const updateMentionPopup = () => {
+    if (!mPop || isDm) {
+      mPop?.classList.add("hidden");
+      return;
+    }
+    const pos = input.selectionStart || input.value.length;
+    const before = input.value.slice(0, pos);
+    const match = before.match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
+    const srv = state.servers.find((s) => s.id === state.activeServerId);
+    if (!match || !srv) {
+      mPop.classList.add("hidden");
+      return;
+    }
+    const q = match[1].toLowerCase();
+    const hits = srv.members
+      .filter((m) => m.username.toLowerCase().includes(q) || m.display_name.toLowerCase().includes(q))
+      .slice(0, 6);
+    if (!hits.length) {
+      mPop.classList.add("hidden");
+      return;
+    }
+    mIdx = Math.min(mIdx, hits.length - 1);
+    mPop.innerHTML = hits
+      .map(
+        (m, idx) => `
+      <button type="button" class="mention-opt ${idx === mIdx ? "selected" : ""}" data-mention-user="${escapeHtml(m.username)}">
+        <div class="avatar" style="width:22px;height:22px;font-size:10px;background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
+        <span><strong>${escapeHtml(m.display_name)}</strong> <span style="opacity:0.75">@${escapeHtml(m.username)}</span></span>
+      </button>
+    `
+      )
+      .join("");
+    mPop.classList.remove("hidden");
+    mPop.querySelectorAll("[data-mention-user]").forEach((btn) => {
+      btn.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        insertMention(btn.dataset.mentionUser);
+      });
+    });
+  };
+
   input.addEventListener("keydown", (e) => {
+    if (mPop && !mPop.classList.contains("hidden")) {
+      const opts = mPop.querySelectorAll("[data-mention-user]");
+      if (e.key === "ArrowDown" && opts.length) {
+        e.preventDefault();
+        mIdx = (mIdx + 1) % opts.length;
+        updateMentionPopup();
+        return;
+      }
+      if (e.key === "ArrowUp" && opts.length) {
+        e.preventDefault();
+        mIdx = (mIdx - 1 + opts.length) % opts.length;
+        updateMentionPopup();
+        return;
+      }
+      if ((e.key === "Tab" || e.key === "Enter") && opts[mIdx]) {
+        e.preventDefault();
+        insertMention(opts[mIdx].dataset.mentionUser);
+        return;
+      }
+    }
     if (e.key === "ArrowUp" && input.value === "") {
       const mine = [...state.messages]
         .reverse()
@@ -1479,6 +1558,7 @@ function renderChatView(container) {
   });
   let lastTypingSent = 0;
   input.addEventListener("input", () => {
+    updateMentionPopup();
     const now = Date.now();
     if (now - lastTypingSent > 1800) {
       lastTypingSent = now;
@@ -1717,6 +1797,10 @@ function renderChatMessages(scrollBottom = false) {
     const pinTag = m.is_pinned ? `<span class="msg-pin-tag icon-inline">${icons.pin} fixada</span>` : "";
     const mentionedClass = isMentioningMe(m.content) ? "mentioned" : "";
     const renderedContent = m.content ? formatMessageText(m.content) : "";
+    const urlMatch = m.content ? m.content.match(/https?:\/\/[^\s<>"']+/i) : null;
+    const linkEmbedHtml = urlMatch
+      ? `<div class="dc-link-embed" data-link-preview="${escapeHtml(urlMatch[0])}"></div>`
+      : "";
 
     if (compact) {
       html += `
@@ -1724,6 +1808,7 @@ function renderChatMessages(scrollBottom = false) {
           ${actionsHtml}
           <div class="msg-content-wrap">
             ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}${pinTag}</div>` : ""}
+            ${linkEmbedHtml}
             ${attachmentHtml}
             ${reactionsHtml}
           </div>
@@ -1742,6 +1827,7 @@ function renderChatMessages(scrollBottom = false) {
               ${pinTag}
             </div>
             ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}</div>` : ""}
+            ${linkEmbedHtml}
             ${attachmentHtml}
             ${reactionsHtml}
           </div>
@@ -1751,6 +1837,31 @@ function renderChatMessages(scrollBottom = false) {
   }
 
   box.innerHTML = html;
+
+  box.querySelectorAll("[data-link-preview]").forEach(async (el) => {
+    const url = el.dataset.linkPreview;
+    if (!url) return;
+    if (!window._sherexLinkCache) window._sherexLinkCache = new Map();
+    let info = window._sherexLinkCache.get(url);
+    if (!info) {
+      try {
+        info = await api.getLinkPreview(url);
+        window._sherexLinkCache.set(url, info);
+      } catch {
+        el.remove();
+        return;
+      }
+    }
+    if (!info || (!info.title && !info.description)) {
+      el.remove();
+      return;
+    }
+    el.innerHTML = `
+      ${info.site ? `<div class="dc-link-embed-site">${escapeHtml(info.site)}</div>` : ""}
+      <a class="dc-link-embed-title" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(info.title || url)}</a>
+      ${info.description ? `<div class="dc-link-embed-desc">${escapeHtml(info.description)}</div>` : ""}
+    `;
+  });
 
   $("load-older-btn")?.addEventListener("click", async () => {
     const oldest = state.messages[0]?.created_at;
@@ -2135,6 +2246,55 @@ function openMessageContextMenu(m, x, y) {
     if (isDm) await api.deleteDmMessage(state.activeDmUserId, m.id);
     else await api.deleteChannelMessage(state.activeChannelId, m.id);
   });
+}
+
+async function openMentionsModal() {
+  openModal(
+    `
+    <h2 class="modal-title">@ Menções Recentes</h2>
+    <div id="mentions-inbox-list" style="margin-top:12px;max-height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
+      <p style="color:var(--text-muted);font-size:13px">Carregando menções...</p>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="close-mentions-btn">Fechar</button>
+    </div>
+  `,
+    true
+  );
+  $("close-mentions-btn").onclick = closeModal;
+  try {
+    const items = await api.getMentions();
+    const list = $("mentions-inbox-list");
+    if (!list) return;
+    if (!items.length) {
+      list.innerHTML = `<p style="color:var(--text-muted);font-size:13px">Nenhuma menção recente encontrada.</p>`;
+      return;
+    }
+    list.innerHTML = items
+      .map(
+        (m) => `
+      <div style="background:var(--bg-secondary);padding:10px 12px;border-radius:6px;cursor:pointer" data-jump-srv="${m.server_id}" data-jump-ch="${m.channel_id}">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-bottom:4px">
+          <span><strong>${escapeHtml(m.server_name)}</strong> • #${escapeHtml(m.channel_name)}</span>
+          <span>${formatDateDivider(m.created_at)} ${formatTime(m.created_at)}</span>
+        </div>
+        <div style="font-size:13px"><strong>${escapeHtml(m.author_name)}:</strong> ${formatMessageText(m.content || "")}</div>
+      </div>
+    `
+      )
+      .join("");
+    list.querySelectorAll("[data-jump-ch]").forEach((el) => {
+      el.onclick = async () => {
+        closeModal();
+        state.viewMode = "server";
+        state.activeServerId = el.dataset.jumpSrv;
+        await selectTextChannel(el.dataset.jumpCh);
+      };
+    });
+  } catch (err) {
+    const list = $("mentions-inbox-list");
+    if (list) list.innerHTML = `<p style="color:var(--red);font-size:13px">${escapeHtml(err.message)}</p>`;
+  }
 }
 
 function openSearchModal() {

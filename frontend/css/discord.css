@@ -2634,3 +2634,65 @@ button {
 .dc-mutual-row:hover {
   background: var(--bg-hover);
 }
+
+.mention-popup {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 100%;
+  margin-bottom: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  padding: 6px;
+  box-shadow: var(--shadow-elevation);
+  z-index: 30;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.mention-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 5px;
+  text-align: left;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.mention-opt:hover,
+.mention-opt.selected {
+  background: var(--brand);
+  color: #fff;
+}
+
+.dc-link-embed {
+  margin-top: 6px;
+  max-width: 440px;
+  background: var(--bg-secondary);
+  border-left: 4px solid var(--brand);
+  border-radius: 4px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.dc-link-embed-site {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+.dc-link-embed-title {
+  font-weight: 600;
+  color: #00A8FC;
+  display: block;
+  margin-bottom: 3px;
+  text-decoration: none;
+}
+.dc-link-embed-title:hover {
+  text-decoration: underline;
+}
+.dc-link-embed-desc {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+}
