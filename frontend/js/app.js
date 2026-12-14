@@ -1104,7 +1104,7 @@ function renderMainHeader() {
         <div style="display:flex;align-items:center;gap:8px">
           <button type="button" class="icon-btn" id="dm-private-call-btn" title="Iniciar chamada de voz">${icons.phone}</button>
           <button type="button" class="icon-btn" id="open-mentions-btn" title="Caixa de Entrada / Menções">@</button>
-          <button type="button" class="header-search-pill" id="open-search-btn" title="Buscar (Ctrl+F)"><span>Buscar</span>${icons.search}</button>
+          <button type="button" class="icon-btn" id="open-search-btn" title="Buscar (Ctrl+F)">${icons.search}</button>
         </div>
       `;
       $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
@@ -1156,7 +1156,7 @@ function renderMainHeader() {
       <button type="button" class="icon-btn" id="copy-invite-header-btn" title="Copiar link de convite (${escapeHtml(srv?.invite_code || "")})">${icons.link}</button>
       <button type="button" class="icon-btn ${state.showMembers ? "is-active" : ""}" id="toggle-members-btn" title="Mostrar/Ocultar Lista de Membros">${icons.members}</button>
       <button type="button" class="icon-btn" id="open-mentions-btn" title="Caixa de Entrada / Menções" style="font-weight:700">@</button>
-      <button type="button" class="header-search-pill" id="open-search-btn" title="Buscar (Ctrl+F)"><span>Buscar</span>${icons.search}</button>
+      <button type="button" class="icon-btn" id="open-search-btn" title="Buscar (Ctrl+F)">${icons.search}</button>
     </div>
   `;
   $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
