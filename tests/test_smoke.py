@@ -175,13 +175,30 @@ class SherexSmokeTest(unittest.TestCase):
         self.assertEqual(srv_upd.status_code, 200)
         self.assertEqual(srv_upd.json()["name"], "Squad Pro")
 
-        # Update member role & color
+        # Update member role & color, kick, rejoin, transfer ownership, and leave
         role_upd = self.client.patch(
             f"/api/servers/{srv['id']}/members/{bob_id}",
             json={"role_name": "VIP", "role_color": "#EB459E"},
             headers=h_alice,
         )
         self.assertEqual(role_upd.status_code, 200)
+
+        kicked = self.client.delete(
+            f"/api/servers/{srv['id']}/members/{bob_id}", headers=h_alice
+        )
+        self.assertEqual(kicked.status_code, 200)
+        self.client.post("/api/servers/join", json={"invite_code": invite}, headers=h_bob)
+
+        xfer = self.client.post(
+            f"/api/servers/{srv['id']}/transfer",
+            json={"new_owner_id": bob_id},
+            headers=h_alice,
+        )
+        self.assertEqual(xfer.status_code, 200)
+        left = self.client.post(f"/api/servers/{srv['id']}/leave", headers=h_alice)
+        self.assertEqual(left.status_code, 200)
+        # Rejoin so remaining voice tests have Alice in the server
+        self.client.post("/api/servers/join", json={"invite_code": invite}, headers=h_alice)
 
         # Verify RTC / TURN config endpoint
         rtc_cfg = self.client.get("/api/rtc/config", headers=h_alice)

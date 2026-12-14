@@ -69,6 +69,11 @@ export const api = {
     apiRequest(`/api/servers/${serverId}`, { method: "PATCH", body: JSON.stringify(body) }),
   updateMemberRole: (serverId, memberId, body) =>
     apiRequest(`/api/servers/${serverId}/members/${memberId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  leaveServer: (serverId) => apiRequest(`/api/servers/${serverId}/leave`, { method: "POST" }),
+  kickMember: (serverId, memberId) =>
+    apiRequest(`/api/servers/${serverId}/members/${memberId}`, { method: "DELETE" }),
+  transferOwnership: (serverId, new_owner_id) =>
+    apiRequest(`/api/servers/${serverId}/transfer`, { method: "POST", body: JSON.stringify({ new_owner_id }) }),
   joinServer: (invite_code) =>
     apiRequest("/api/servers/join", { method: "POST", body: JSON.stringify({ invite_code }) }),
   createChannel: (serverId, name, type) =>

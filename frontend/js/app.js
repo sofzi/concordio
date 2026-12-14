@@ -387,10 +387,16 @@ async function handleWsEvent(data) {
 
     case "server_updated": {
       state.servers = await api.getServers();
-      renderServerRail();
-      renderSidebar();
-      renderMainHeader();
-      renderMembersSidebar();
+      if (
+        state.viewMode === "server" &&
+        !state.servers.some((s) => s.id === state.activeServerId)
+      ) {
+        state.viewMode = "home";
+        state.activeServerId = null;
+        state.activeChannelId = null;
+        saveNavState();
+      }
+      renderAll();
       break;
     }
 
@@ -2126,16 +2132,34 @@ document.addEventListener("click", (e) => {
 function openServerDropdown(srv, rect) {
   const menu = $("context-menu");
   if (!menu) return;
+  const isOwner = srv.owner_id === state.user.id;
   menu.innerHTML = `
     <button type="button" class="dropdown-item" id="dd-invite"><span>Convidar Pessoas</span>${icons.link}</button>
     <button type="button" class="dropdown-item" id="dd-settings"><span>Configurações do Servidor</span>${icons.settings}</button>
     <div class="profile-pop-divider"></div>
     <button type="button" class="dropdown-item" id="dd-new-text"><span>Criar Canal de Texto</span><span>#</span></button>
     <button type="button" class="dropdown-item" id="dd-new-voice"><span>Criar Canal de Voz</span>${icons.speaker}</button>
+    ${!isOwner ? `<div class="profile-pop-divider"></div><button type="button" class="dropdown-item danger" id="dd-leave-srv"><span>Sair do Servidor</span>${icons.close}</button>` : ""}
   `;
   menu.style.left = `${Math.max(8, rect.left + 8)}px`;
   menu.style.top = `${rect.bottom + 4}px`;
   menu.classList.remove("hidden");
+
+  $("dd-leave-srv")?.addEventListener("click", async () => {
+    closeContextMenu();
+    try {
+      await api.leaveServer(srv.id);
+      state.servers = await api.getServers();
+      state.viewMode = "home";
+      state.activeServerId = null;
+      state.activeChannelId = null;
+      saveNavState();
+      renderAll();
+      showToast(`Você saiu de ${srv.name}.`, "info");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
 
   $("dd-invite").onclick = () => {
     closeContextMenu();
@@ -2425,6 +2449,12 @@ bootstrap();
                 <input type="text" placeholder="Cargo (ex: VIP)" value="${escapeHtml(m.role_name || "")}" />
                 <input type="color" value="${escapeHtml(m.role_color || "#F2F3F5")}" style="width:36px;height:28px;padding:1px" />
                 <button type="button" class="btn-ghost btn-sm" data-save-role="${m.id}">Salvar</button>
+                ${
+                  m.id !== srv.owner_id
+                    ? `<button type="button" class="btn-ghost btn-sm" data-transfer-owner="${m.id}" title="Transferir Posse">Dono</button>
+                       <button type="button" class="btn-danger btn-sm" data-kick-member="${m.id}" title="Expulsar Membro">Expulsar</button>`
+                    : ""
+                }
               </div>
             `
               )
@@ -2493,6 +2523,32 @@ bootstrap();
             state.servers = await api.getServers();
             renderMembersSidebar();
             showToast("Cargo e cor atualizados!", "success");
+          });
+        });
+        pane.querySelectorAll("[data-kick-member]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            try {
+              await api.kickMember(srv.id, btn.dataset.kickMember);
+              state.servers = await api.getServers();
+              renderMembersSidebar();
+              renderSettingsModal();
+              showToast("Membro expulso do servidor.", "info");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          });
+        });
+        pane.querySelectorAll("[data-transfer-owner]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            try {
+              await api.transferOwnership(srv.id, btn.dataset.transferOwner);
+              state.servers = await api.getServers();
+              closeSettingsScreen();
+              renderAll();
+              showToast("Posse transferida!", "success");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
           });
         });
       }
@@ -2585,16 +2641,34 @@ document.addEventListener("click", (e) => {
 function openServerDropdown(srv, rect) {
   const menu = $("context-menu");
   if (!menu) return;
+  const isOwner = srv.owner_id === state.user.id;
   menu.innerHTML = `
     <button type="button" class="dropdown-item" id="dd-invite"><span>Convidar Pessoas</span>${icons.link}</button>
     <button type="button" class="dropdown-item" id="dd-settings"><span>Configurações do Servidor</span>${icons.settings}</button>
     <div class="profile-pop-divider"></div>
     <button type="button" class="dropdown-item" id="dd-new-text"><span>Criar Canal de Texto</span><span>#</span></button>
     <button type="button" class="dropdown-item" id="dd-new-voice"><span>Criar Canal de Voz</span>${icons.speaker}</button>
+    ${!isOwner ? `<div class="profile-pop-divider"></div><button type="button" class="dropdown-item danger" id="dd-leave-srv"><span>Sair do Servidor</span>${icons.close}</button>` : ""}
   `;
   menu.style.left = `${Math.max(8, rect.left + 8)}px`;
   menu.style.top = `${rect.bottom + 4}px`;
   menu.classList.remove("hidden");
+
+  $("dd-leave-srv")?.addEventListener("click", async () => {
+    closeContextMenu();
+    try {
+      await api.leaveServer(srv.id);
+      state.servers = await api.getServers();
+      state.viewMode = "home";
+      state.activeServerId = null;
+      state.activeChannelId = null;
+      saveNavState();
+      renderAll();
+      showToast(`Você saiu de ${srv.name}.`, "info");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
 
   $("dd-invite").onclick = () => {
     closeContextMenu();

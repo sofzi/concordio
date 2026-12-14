@@ -58,6 +58,10 @@ class MemberRoleUpdateRequest(BaseModel):
     role_color: Optional[str] = Field(None, max_length=16)
 
 
+class TransferOwnerRequest(BaseModel):
+    new_owner_id: str = Field(..., min_length=1, max_length=64)
+
+
 class MessageCreateRequest(BaseModel):
     content: str = Field("", max_length=4000)
     attachment_url: Optional[str] = Field("", max_length=300)

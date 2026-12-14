@@ -54,6 +54,7 @@ from backend.schemas import (
     ServerCreateRequest,
     ServerJoinRequest,
     ServerUpdateRequest,
+    TransferOwnerRequest,
 )
 from backend.security import (
     ALLOWED_UPLOAD_EXTENSIONS,
@@ -1349,6 +1350,94 @@ async def update_member_role(
             )
             if cur.rowcount == 0:
                 raise HTTPException(status_code=404, detail="Membro não encontrado.")
+
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(
+        member_ids, {"type": "server_updated", "server_id": server_id}
+    )
+    return {"ok": True}
+
+
+@app.post("/api/servers/{server_id}/leave")
+async def leave_server(
+    server_id: str, current_user: dict = Depends(get_current_user)
+) -> dict:
+    uid = current_user["id"]
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv:
+            raise HTTPException(status_code=404, detail="Servidor não encontrado.")
+        if srv["owner_id"] == uid:
+            raise HTTPException(
+                status_code=400,
+                detail="Transfira a posse do servidor antes de sair.",
+            )
+        cur = conn.execute(
+            "DELETE FROM server_members WHERE server_id = ? AND user_id = ?",
+            (server_id, uid),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Você não pertence a este servidor.")
+
+    invalidate_server_members_cache(server_id)
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(
+        member_ids + [uid], {"type": "server_updated", "server_id": server_id}
+    )
+    return {"ok": True}
+
+
+@app.delete("/api/servers/{server_id}/members/{member_id}")
+async def kick_member(
+    server_id: str, member_id: str, current_user: dict = Depends(get_current_user)
+) -> dict:
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode expulsar membros.")
+        if member_id == srv["owner_id"]:
+            raise HTTPException(status_code=400, detail="O dono não pode ser expulso.")
+        cur = conn.execute(
+            "DELETE FROM server_members WHERE server_id = ? AND user_id = ?",
+            (server_id, member_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Membro não encontrado.")
+
+    invalidate_server_members_cache(server_id)
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(
+        member_ids + [member_id], {"type": "server_updated", "server_id": server_id}
+    )
+    return {"ok": True}
+
+
+@app.post("/api/servers/{server_id}/transfer")
+async def transfer_ownership(
+    server_id: str,
+    payload: TransferOwnerRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    new_owner_id = payload.new_owner_id.strip()
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode transferir a posse.")
+        target = conn.execute(
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
+            (server_id, new_owner_id),
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Membro não encontrado no servidor.")
+        conn.execute("UPDATE servers SET owner_id = ? WHERE id = ?", (new_owner_id, server_id))
+        conn.execute(
+            "UPDATE server_members SET role = 'member' WHERE server_id = ? AND user_id = ?",
+            (server_id, current_user["id"]),
+        )
+        conn.execute(
+            "UPDATE server_members SET role = 'owner' WHERE server_id = ? AND user_id = ?",
+            (server_id, new_owner_id),
+        )
 
     member_ids = get_server_member_ids(server_id)
     await manager.broadcast_to_users(
