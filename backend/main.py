@@ -27,7 +27,7 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.auth import (
@@ -2341,8 +2341,39 @@ app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 @app.get("/")
 @app.get("/app")
 @app.get("/login")
-async def serve_index() -> FileResponse:
-    return FileResponse(
-        FRONTEND_DIR / "index.html",
+async def serve_index(request: Request) -> HTMLResponse:
+    import html as _html
+
+    raw_html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
+    origin = f"{proto}://{host}"
+    og_img = f"{origin}/static/og-image.png"
+    og_url = f"{origin}{request.url.path}"
+    if request.url.query:
+        og_url = f"{og_url}?{request.url.query}"
+
+    raw_html = raw_html.replace('content="/static/og-image.png"', f'content="{_html.escape(og_img, quote=True)}"')
+    raw_html = raw_html.replace('<meta property="og:url" content="/" />', f'<meta property="og:url" content="{_html.escape(og_url, quote=True)}" />')
+
+    inv_code = (request.query_params.get("invite") or "").strip().upper()
+    if inv_code:
+        with db_session() as conn:
+            srv = conn.execute(
+                "SELECT name FROM servers WHERE UPPER(invite_code) = ?", (inv_code,)
+            ).fetchone()
+        if srv:
+            safe_srv = _html.escape(srv["name"], quote=True)
+            raw_html = raw_html.replace(
+                "Sherex — Converse por voz, vídeo e texto",
+                f"Convite para {safe_srv} — Sherex",
+            )
+            raw_html = raw_html.replace(
+                "Seu espaço próprio para calls em alta qualidade, lives, servidores e chat em tempo real.",
+                f"Você foi convidado para entrar no servidor {safe_srv} no Sherex!",
+            )
+
+    return HTMLResponse(
+        content=raw_html,
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
