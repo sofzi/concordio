@@ -36,10 +36,13 @@ import {
   startDmCall,
 } from "./ui_voice.js";
 import {
+  applyAppearancePrefs,
   bindSettingsControls,
   openServerSettingsModal,
   openSettingsModal,
 } from "./ui_settings.js";
+
+applyAppearancePrefs();
 
 $("mobile-backdrop")?.addEventListener("click", closeMobileDrawers);
 
@@ -981,6 +984,7 @@ function renderMainHeader() {
       ${menuBtnHtml}
       <span style="color:var(--channel-icon);font-size:20px">#</span>
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(ch ? ch.name : "canal")}</span>
+      ${ch?.topic ? `<span class="btn-label-desktop" style="color:var(--text-muted);font-size:13px;font-weight:400;border-left:1px solid var(--divider);padding-left:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px" title="${escapeHtml(ch.topic)}">${escapeHtml(ch.topic)}</span>` : ""}
     </div>
     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
       <button type="button" class="icon-btn" id="open-pins-btn" title="Mensagens Fixadas">${icons.pin}</button>

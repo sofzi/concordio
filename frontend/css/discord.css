@@ -25,6 +25,38 @@
   --channel-icon: #80848E;
   --divider: rgba(255, 255, 255, 0.06);
   --shadow-elevation: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --chat-font-size: 15px;
+}
+
+[data-theme="amoled"] {
+  --bg-tertiary: #000000;
+  --bg-secondary: #0B0B0D;
+  --bg-secondary-alt: #08080A;
+  --bg-primary: #000000;
+  --bg-hover: #18181C;
+  --bg-active: #232329;
+  --bg-message-hover: #0E0E11;
+  --bg-input: #141418;
+  --bg-modal: #0B0B0D;
+  --bg-floating: #050507;
+}
+
+[data-theme="light"] {
+  --bg-tertiary: #E3E5E8;
+  --bg-secondary: #F2F3F5;
+  --bg-secondary-alt: #EBEDEF;
+  --bg-primary: #FFFFFF;
+  --bg-hover: #E0E2E6;
+  --bg-active: #D4D7DC;
+  --bg-message-hover: #F7F7F9;
+  --bg-input: #EBEDEF;
+  --bg-modal: #FFFFFF;
+  --bg-floating: #FFFFFF;
+  --text-primary: #060607;
+  --text-secondary: #4E5058;
+  --text-muted: #5C5E66;
+  --channel-icon: #6D6F78;
+  --divider: rgba(0, 0, 0, 0.08);
 }
 
 * {
@@ -38,7 +70,7 @@ html, body {
   background-color: var(--bg-tertiary);
   color: var(--text-primary);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
   line-height: 1.375;
   overflow: hidden;
   user-select: none;
@@ -194,7 +226,7 @@ button {
   border-radius: 4px;
   padding: 10px 12px;
   color: var(--text-primary);
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
   outline: none;
 }
 .form-group input:focus {
@@ -324,7 +356,7 @@ button {
   align-items: center;
   justify-content: space-between;
   font-weight: 700;
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
   flex-shrink: 0;
 }
 .sidebar-header:hover {
@@ -739,7 +771,7 @@ button {
   border: none;
   outline: none;
   color: var(--text-primary);
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
   padding: 6px 0;
 }
 
@@ -796,7 +828,7 @@ button {
   border: none;
   outline: none;
   color: var(--text-primary);
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
 }
 
 /* 4. Members Sidebar */
@@ -1739,7 +1771,7 @@ button {
   color: #FFFFFF;
   text-decoration: none;
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
 }
 .landing-links a:hover {
   text-decoration: underline;
@@ -1849,7 +1881,7 @@ button {
 .landing-feature p {
   color: #4E5058;
   line-height: 1.55;
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
 }
 
 .landing-footer {
@@ -1999,7 +2031,7 @@ button {
 }
 .empty-state strong {
   color: var(--text-secondary);
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
 }
 
 /* ---------- Reconnect Banner & Load Older Messages ---------- */
@@ -2125,7 +2157,7 @@ button {
   margin-bottom: 2px;
 }
 .dc-field-val {
-  font-size: 15px;
+  font-size: var(--chat-font-size, 15px);
   color: var(--text-primary);
   font-weight: 500;
 }

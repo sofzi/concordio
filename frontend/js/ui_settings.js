@@ -11,6 +11,7 @@ import {
   closeModal,
   escapeHtml,
   rtc,
+  safeUploadPath,
   saveNavState,
   serverIconInner,
   showToast,
@@ -18,6 +19,14 @@ import {
   ui,
 } from "./state.js";
 import { leaveVoiceChannel, renderVoiceStage } from "./ui_voice.js";
+
+export function applyAppearancePrefs() {
+  const theme = localStorage.getItem("sherex_theme") || "dark";
+  if (theme === "dark") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  const fz = localStorage.getItem("sherex_font_size") || "15";
+  document.documentElement.style.setProperty("--chat-font-size", `${fz}px`);
+}
 
 function renderSwitch(id, checked) {
   return `
@@ -45,6 +54,7 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "overview" ? "active" : ""}" data-sstab="overview">${icons.settings} <span>Visão Geral</span></button>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "channels" ? "active" : ""}" data-sstab="channels">${icons.speaker} <span>Canais</span></button>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "members" ? "active" : ""}" data-sstab="members">${icons.members} <span>Cargos e Membros</span></button>
+          ${isOwner ? `<button type="button" class="settings-tab-btn icon-inline ${activeTab === "bans" ? "active" : ""}" data-sstab="bans">${icons.close} <span>Banimentos</span></button>` : ""}
           ${
             !isOwner
               ? `<div class="fs-settings-nav-footer">
@@ -100,13 +110,16 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
                 ${freshSrv.members.length} membro(s) • Convite: <strong>${escapeHtml(freshSrv.invite_code)}</strong>
               </div>
             </div>
-            <button type="button" class="btn-blurple btn-sm icon-inline" id="copy-srv-inv-btn">${icons.link} <span>Copiar Link</span></button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn-blurple btn-sm icon-inline" id="copy-srv-inv-btn">${icons.link} <span>Copiar Link</span></button>
+              ${isOwner ? `<button type="button" class="btn-ghost btn-sm" id="regen-srv-inv-btn">Novo Código</button>` : ""}
+            </div>
           </div>
         </div>
         ${
           isOwner
             ? `
-          <form id="srv-edit-form" class="dc-account-fields" style="margin:0">
+          <form id="srv-edit-form" class="dc-account-fields" style="margin:0 0 24px">
             <div class="form-group">
               <label>NOME DO SERVIDOR</label>
               <input type="text" id="srv-edit-name" value="${escapeHtml(freshSrv.name)}" required />
@@ -123,6 +136,11 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
             </div>
             <div><button type="submit" class="btn-green">Salvar Alterações</button></div>
           </form>
+          <div class="dc-account-card" style="padding:18px;border-color:rgba(242,63,67,0.35)">
+            <div style="font-weight:700;color:var(--red);margin-bottom:6px">Zona de Perigo</div>
+            <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">Excluir este servidor apaga todos os canais e mensagens permanentemente.</p>
+            <button type="button" class="btn-danger btn-sm" id="delete-srv-btn">Excluir Servidor</button>
+          </div>
         `
             : `<p style="color:var(--text-muted)">Apenas o dono do servidor pode editar nome e ícone.</p>`
         }
@@ -133,6 +151,28 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
         showToast("Link de convite copiado!", "success");
       };
       if (isOwner) {
+        $("regen-srv-inv-btn").onclick = async () => {
+          await api.regenerateInvite(freshSrv.id);
+          state.servers = await api.getServers();
+          renderServerSettings();
+          showToast("Novo código de convite gerado!", "success");
+        };
+        $("delete-srv-btn").onclick = async () => {
+          const typed = prompt(`Digite "${freshSrv.name}" para confirmar a exclusão do servidor:`);
+          if (typed !== freshSrv.name) {
+            if (typed !== null) showToast("Nome não confere.", "error");
+            return;
+          }
+          await api.deleteServer(freshSrv.id);
+          state.servers = await api.getServers();
+          state.viewMode = "home";
+          state.activeServerId = null;
+          state.activeChannelId = null;
+          saveNavState();
+          closeFullscreenSettings();
+          ui.renderAll();
+          showToast("Servidor excluído.", "info");
+        };
         $("srv-edit-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           try {
@@ -158,21 +198,37 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
       }
     } else if (activeTab === "channels") {
       pane.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:8px">
           <h2 class="dc-section-title" style="margin:0">Canais</h2>
           ${isOwner ? `<div style="display:flex;gap:8px"><button type="button" class="btn-blurple btn-sm" id="srv-add-text-btn">+ Canal de Texto</button><button type="button" class="btn-ghost btn-sm" id="srv-add-voice-btn">+ Canal de Voz</button></div>` : ""}
         </div>
-        <div id="manage-channels-list">
+        <div id="manage-channels-list" style="display:flex;flex-direction:column;gap:12px">
           ${freshSrv.channels
             .map(
               (c) => `
-            <div class="channel-manage-row" data-mch="${c.id}">
-              <span class="icon-inline">${c.type === "voice" ? icons.speaker : "#"}</span>
-              <input type="text" value="${escapeHtml(c.name)}" ${isOwner ? "" : "disabled"} />
+            <div class="dc-account-fields" style="margin:0;padding:12px" data-mch="${c.id}">
+              <div class="channel-manage-row" style="margin:0">
+                <span class="icon-inline">${c.type === "voice" ? icons.speaker : "#"}</span>
+                <input type="text" data-ch-name value="${escapeHtml(c.name)}" ${isOwner ? "" : "disabled"} />
+                ${
+                  isOwner
+                    ? `<button type="button" class="btn-green btn-sm" data-save-ch="${c.id}">Salvar</button>
+                       <button type="button" class="btn-danger btn-sm" data-del-ch="${c.id}">${icons.close}</button>`
+                    : ""
+                }
+              </div>
               ${
-                isOwner
-                  ? `<button type="button" class="btn-ghost btn-sm" data-save-ch="${c.id}">Salvar</button>
-                     <button type="button" class="btn-danger btn-sm" data-del-ch="${c.id}">${icons.close}</button>`
+                c.type === "text"
+                  ? `<div class="dc-grid-2" style="gap:10px">
+                       <input type="text" data-ch-topic placeholder="Tópico do canal (ex: Chat geral)" value="${escapeHtml(c.topic || "")}" ${isOwner ? "" : "disabled"} style="background:var(--bg-input);border:none;border-radius:4px;padding:8px 10px;color:var(--text-primary);font-size:13px" />
+                       <select data-ch-slow ${isOwner ? "" : "disabled"} style="background:var(--bg-input);border:none;border-radius:4px;padding:8px 10px;color:var(--text-primary);font-size:13px">
+                         <option value="0" ${(c.slowmode_seconds || 0) === 0 ? "selected" : ""}>Modo Lento: Desativado</option>
+                         <option value="5" ${c.slowmode_seconds === 5 ? "selected" : ""}>Modo Lento: 5 segundos</option>
+                         <option value="10" ${c.slowmode_seconds === 10 ? "selected" : ""}>Modo Lento: 10 segundos</option>
+                         <option value="30" ${c.slowmode_seconds === 30 ? "selected" : ""}>Modo Lento: 30 segundos</option>
+                         <option value="60" ${c.slowmode_seconds === 60 ? "selected" : ""}>Modo Lento: 1 minuto</option>
+                       </select>
+                     </div>`
                   : ""
               }
             </div>
@@ -193,12 +249,18 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
         pane.querySelectorAll("[data-save-ch]").forEach((btn) => {
           btn.onclick = async () => {
             const row = btn.closest("[data-mch]");
-            const newName = row.querySelector("input").value.trim();
+            const newName = row.querySelector("[data-ch-name]").value.trim();
             if (!newName) return;
-            await api.updateChannel(freshSrv.id, btn.dataset.saveCh, newName);
+            const topicEl = row.querySelector("[data-ch-topic]");
+            const slowEl = row.querySelector("[data-ch-slow]");
+            await api.updateChannel(freshSrv.id, btn.dataset.saveCh, {
+              name: newName,
+              topic: topicEl ? topicEl.value.trim() : undefined,
+              slowmode_seconds: slowEl ? Number(slowEl.value) : undefined,
+            });
             state.servers = await api.getServers();
-            ui.renderSidebar();
-            showToast("Canal renomeado!", "success");
+            ui.renderAll();
+            showToast("Canal atualizado!", "success");
           };
         });
         pane.querySelectorAll("[data-del-ch]").forEach((btn) => {
@@ -228,7 +290,8 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
                      ${
                        m.id !== freshSrv.owner_id
                          ? `<button type="button" class="btn-ghost btn-sm" data-transfer-owner="${m.id}">Dono</button>
-                            <button type="button" class="btn-danger btn-sm" data-kick-member="${m.id}">Expulsar</button>`
+                            <button type="button" class="btn-danger btn-sm" data-kick-member="${m.id}">Expulsar</button>
+                            <button type="button" class="btn-danger btn-sm" data-ban-member="${m.id}">Banir</button>`
                          : `<span class="dc-role-pill"><span class="dc-role-dot" style="background:var(--brand)"></span>Dono</span>`
                      }`
                   : ""
@@ -257,31 +320,63 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
         });
         pane.querySelectorAll("[data-kick-member]").forEach((btn) => {
           btn.onclick = async () => {
-            try {
-              await api.kickMember(freshSrv.id, btn.dataset.kickMember);
-              state.servers = await api.getServers();
-              ui.renderMembersSidebar();
-              renderServerSettings();
-              showToast("Membro expulso do servidor.", "info");
-            } catch (err) {
-              showToast(err.message, "error");
-            }
+            await api.kickMember(freshSrv.id, btn.dataset.kickMember);
+            state.servers = await api.getServers();
+            ui.renderMembersSidebar();
+            renderServerSettings();
+            showToast("Membro expulso do servidor.", "info");
+          };
+        });
+        pane.querySelectorAll("[data-ban-member]").forEach((btn) => {
+          btn.onclick = async () => {
+            const reason = prompt("Motivo do banimento (opcional):") || "";
+            await api.banMember(freshSrv.id, btn.dataset.banMember, reason);
+            state.servers = await api.getServers();
+            ui.renderMembersSidebar();
+            renderServerSettings();
+            showToast("Membro banido do servidor.", "info");
           };
         });
         pane.querySelectorAll("[data-transfer-owner]").forEach((btn) => {
           btn.onclick = async () => {
-            try {
-              await api.transferOwnership(freshSrv.id, btn.dataset.transferOwner);
-              state.servers = await api.getServers();
-              closeFullscreenSettings();
-              ui.renderAll();
-              showToast("Posse transferida!", "success");
-            } catch (err) {
-              showToast(err.message, "error");
-            }
+            await api.transferOwnership(freshSrv.id, btn.dataset.transferOwner);
+            state.servers = await api.getServers();
+            closeFullscreenSettings();
+            ui.renderAll();
+            showToast("Posse transferida!", "success");
           };
         });
       }
+    } else if (activeTab === "bans" && isOwner) {
+      pane.innerHTML = `<h2 class="dc-section-title">Banimentos</h2><p style="color:var(--text-muted)">Carregando...</p>`;
+      api.getServerBans(freshSrv.id).then((bans) => {
+        if (!bans.length) {
+          pane.innerHTML = `<h2 class="dc-section-title">Banimentos</h2><p style="color:var(--text-muted)">Nenhum usuário banido neste servidor.</p>`;
+          return;
+        }
+        pane.innerHTML = `
+          <h2 class="dc-section-title">Banimentos — ${bans.length}</h2>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${bans
+              .map(
+                (b) => `
+              <div class="channel-manage-row">
+                <span style="flex:1"><strong>${escapeHtml(b.display_name)}</strong> (@${escapeHtml(b.username)})${b.reason ? ` — ${escapeHtml(b.reason)}` : ""}</span>
+                <button type="button" class="btn-ghost btn-sm" data-unban-id="${b.id}">Desbanir</button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        `;
+        pane.querySelectorAll("[data-unban-id]").forEach((btn) => {
+          btn.onclick = async () => {
+            await api.unbanMember(freshSrv.id, btn.dataset.unbanId);
+            renderServerSettings();
+            showToast("Banimento removido.", "info");
+          };
+        });
+      });
     }
   };
 
@@ -299,9 +394,8 @@ export async function openSettingsModal(initialTab = "account") {
     // Permission not granted yet
   }
 
-  let activeTab = ["account", "profile", "voice", "chat"].includes(initialTab)
-    ? initialTab
-    : "account";
+  const validTabs = ["account", "profile", "privacy", "voice", "chat", "notifications", "keybinds"];
+  let activeTab = validTabs.includes(initialTab) ? initialTab : "account";
 
   const renderSettingsModal = () => {
     const fs = $("fullscreen-settings");
@@ -314,9 +408,12 @@ export async function openSettingsModal(initialTab = "account") {
           <div class="fs-settings-cat">CONFIGURAÇÕES DO USUÁRIO</div>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "account" ? "active" : ""}" data-stab="account">${icons.members} <span>Minha Conta</span></button>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "profile" ? "active" : ""}" data-stab="profile">${icons.edit} <span>Perfil</span></button>
+          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "privacy" ? "active" : ""}" data-stab="privacy">${icons.pin} <span>Privacidade</span></button>
           <div class="fs-settings-cat">CONFIGURAÇÕES DO APP</div>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "voice" ? "active" : ""}" data-stab="voice">${icons.speaker} <span>Voz e Vídeo</span></button>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "chat" ? "active" : ""}" data-stab="chat">${icons.chat} <span>Aparência</span></button>
+          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "notifications" ? "active" : ""}" data-stab="notifications">${icons.phone} <span>Notificações</span></button>
+          <button type="button" class="settings-tab-btn icon-inline ${activeTab === "keybinds" ? "active" : ""}" data-stab="keybinds">${icons.settings} <span>Atalhos</span></button>
           <div class="fs-settings-nav-footer">
             <button type="button" class="settings-tab-btn icon-inline" id="logout-btn" style="color:var(--red)"><span>Sair</span></button>
           </div>
@@ -359,11 +456,16 @@ export async function openSettingsModal(initialTab = "account") {
     });
 
     const pane = $("settings-pane");
+    const bannerSafe = safeUploadPath(u.banner_url || "");
+    const bannerStyle = bannerSafe
+      ? `background-color:${escapeHtml(u.avatar_color || "#5865F2")};background-image:url('${escapeHtml(bannerSafe)}');background-size:cover;background-position:center`
+      : `background:${escapeHtml(u.avatar_color || "#5865F2")}`;
+
     if (activeTab === "account") {
       pane.innerHTML = `
         <h2 class="dc-section-title">Minha Conta</h2>
-        <div class="dc-account-card">
-          <div class="dc-account-banner" style="background:${escapeHtml(u.avatar_color || "#5865F2")}"></div>
+        <div class="dc-account-card" style="margin-bottom:24px">
+          <div class="dc-account-banner" style="${bannerStyle}"></div>
           <div class="dc-account-header">
             <div class="dc-account-identity">
               <div class="dc-account-avatar-wrap">
@@ -379,45 +481,66 @@ export async function openSettingsModal(initialTab = "account") {
           </div>
           <div class="dc-account-fields">
             <div class="dc-field-row">
-              <div>
-                <div class="dc-field-label">NOME EXIBIDO</div>
-                <div class="dc-field-val">${escapeHtml(u.display_name)}</div>
-              </div>
+              <div><div class="dc-field-label">NOME EXIBIDO</div><div class="dc-field-val">${escapeHtml(u.display_name)}</div></div>
               <button type="button" class="btn-ghost btn-sm" id="acc-edit-name-btn">Editar</button>
             </div>
             <div class="dc-field-row">
-              <div>
-                <div class="dc-field-label">NOME DE USUÁRIO</div>
-                <div class="dc-field-val">@${escapeHtml(u.username)}</div>
-              </div>
+              <div><div class="dc-field-label">NOME DE USUÁRIO</div><div class="dc-field-val">@${escapeHtml(u.username)}</div></div>
             </div>
             <div class="dc-field-row">
-              <div>
-                <div class="dc-field-label">E-MAIL</div>
-                <div class="dc-field-val">${escapeHtml(u.email || "Não informado")}</div>
-              </div>
-            </div>
-            <div class="dc-field-row">
-              <div>
-                <div class="dc-field-label">STATUS PERSONALIZADO</div>
-                <div class="dc-field-val">${escapeHtml(u.custom_status || "Nenhum")}</div>
-              </div>
-              <button type="button" class="btn-ghost btn-sm" id="acc-edit-status-btn">Editar</button>
+              <div><div class="dc-field-label">E-MAIL</div><div class="dc-field-val">${escapeHtml(u.email || "Não informado")}</div></div>
             </div>
           </div>
         </div>
+        <form id="acc-security-form" class="dc-account-fields" style="margin:0 0 24px">
+          <div style="font-weight:700;font-size:15px">Senha e Segurança</div>
+          <div class="form-group">
+            <label>NOVO E-MAIL (OPCIONAL)</label>
+            <input type="email" id="sec-new-email" placeholder="${escapeHtml(u.email || "novo@email.com")}" />
+          </div>
+          <div class="form-group">
+            <label>NOVA SENHA (OPCIONAL, MÍN. 8 CARACTERES)</label>
+            <input type="password" id="sec-new-pass" minlength="8" placeholder="Deixe vazio para manter" />
+          </div>
+          <div class="form-group">
+            <label>SENHA ATUAL (OBRIGATÓRIO PARA SALVAR)</label>
+            <input type="password" id="sec-cur-pass" required placeholder="Digite sua senha atual" />
+          </div>
+          <div><button type="submit" class="btn-blurple btn-sm">Atualizar E-mail / Senha</button></div>
+        </form>
+        <div class="dc-account-card" style="padding:18px;border-color:rgba(242,63,67,0.35)">
+          <div style="font-weight:700;color:var(--red);margin-bottom:6px">Remoção de Conta</div>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">Excluir sua conta remove permanentemente seu usuário, amizades e histórico.</p>
+          <button type="button" class="btn-danger btn-sm" id="acc-delete-btn">Excluir Conta</button>
+        </div>
       `;
-      $("go-edit-profile-btn").onclick = () => {
-        activeTab = "profile";
-        renderSettingsModal();
-      };
-      $("acc-edit-name-btn").onclick = () => {
-        activeTab = "profile";
-        renderSettingsModal();
-      };
-      $("acc-edit-status-btn").onclick = () => {
-        activeTab = "profile";
-        renderSettingsModal();
+      $("go-edit-profile-btn").onclick = () => { activeTab = "profile"; renderSettingsModal(); };
+      $("acc-edit-name-btn").onclick = () => { activeTab = "profile"; renderSettingsModal(); };
+      $("acc-security-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const body = { current_password: $("sec-cur-pass").value };
+        const em = $("sec-new-email").value.trim();
+        const pw = $("sec-new-pass").value;
+        if (em) body.new_email = em;
+        if (pw) body.new_password = pw;
+        if (!em && !pw) return showToast("Informe um novo e-mail ou nova senha.", "info");
+        try {
+          state.user = await api.updateSecurity(body);
+          renderSettingsModal();
+          showToast("Dados de segurança atualizados!", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+      $("acc-delete-btn").onclick = async () => {
+        const pw = prompt("Digite sua senha atual para EXCLUIR permanentemente sua conta:");
+        if (!pw) return;
+        try {
+          await api.deleteAccount(pw);
+          $("logout-btn").click();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
       };
     } else if (activeTab === "profile") {
       pane.innerHTML = `
@@ -429,8 +552,16 @@ export async function openSettingsModal(initialTab = "account") {
               <input type="text" id="set-display-name" value="${escapeHtml(u.display_name)}" required />
             </div>
             <div class="form-group">
+              <label>PRONOMES</label>
+              <input type="text" id="set-pronouns" maxlength="40" value="${escapeHtml(u.pronouns || "")}" placeholder="ex: ele/dele, ela/dela" />
+            </div>
+            <div class="form-group">
               <label>STATUS PERSONALIZADO</label>
               <input type="text" id="set-custom-status" value="${escapeHtml(u.custom_status || "")}" placeholder="Jogando algo..." />
+            </div>
+            <div class="form-group">
+              <label>SOBRE MIM (BIO)</label>
+              <textarea id="set-about-me" rows="3" maxlength="300" placeholder="Conte um pouco sobre você (aceita **negrito**, links...)" style="width:100%;background:var(--bg-input);border:none;border-radius:4px;padding:10px;color:var(--text-primary);font-family:inherit;resize:vertical">${escapeHtml(u.about_me || "")}</textarea>
             </div>
             <div class="form-group">
               <label>STATUS</label>
@@ -446,8 +577,12 @@ export async function openSettingsModal(initialTab = "account") {
               <input type="color" id="set-avatar-color" value="${escapeHtml(u.avatar_color || "#5865F2")}" style="height:38px;padding:2px" />
             </div>
             <div class="form-group">
-              <label>AVATAR (APAGA O ANTIGO AUTOMATICAMENTE)</label>
+              <label>AVATAR</label>
               <input type="file" id="set-avatar-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
+            </div>
+            <div class="form-group">
+              <label>IMAGEM DO BANNER</label>
+              <input type="file" id="set-banner-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
             </div>
             <button type="submit" class="btn-green">Salvar Alterações</button>
           </form>
@@ -455,30 +590,29 @@ export async function openSettingsModal(initialTab = "account") {
           <div>
             <div class="dc-field-label" style="margin-bottom:8px">PRÉVIA</div>
             <div class="dc-user-card">
-              <div class="dc-user-card-banner" id="prev-banner" style="background:${escapeHtml(u.avatar_color || "#5865F2")}"></div>
+              <div class="dc-user-card-banner" id="prev-banner" style="${bannerStyle}"></div>
               <div class="dc-user-card-avatar-wrap">
                 <div class="avatar" id="prev-avatar" style="background:${escapeHtml(u.avatar_color || "#5865F2")}">${avatarInner(u)}</div>
                 <span class="status-dot ${u.status}" id="prev-dot"></span>
               </div>
               <div class="dc-user-card-inner">
                 <div class="dc-user-card-name" id="prev-name">${escapeHtml(u.display_name)}</div>
-                <div class="dc-user-card-handle">@${escapeHtml(u.username)}</div>
+                <div class="dc-user-card-handle">@${escapeHtml(u.username)} <span id="prev-pronouns">${u.pronouns ? `• ${escapeHtml(u.pronouns)}` : ""}</span></div>
                 <div id="prev-custom" style="font-size:12px;color:var(--text-secondary);margin-top:6px">${escapeHtml(u.custom_status || "")}</div>
+                <div class="dc-card-subhead">SOBRE MIM</div>
+                <div id="prev-about" style="font-size:12px;color:var(--text-secondary)">${escapeHtml(u.about_me || "Sem bio ainda.")}</div>
               </div>
             </div>
           </div>
         </div>
       `;
 
-      // Live preview bindings
-      $("set-display-name").addEventListener("input", (e) => {
-        $("prev-name").textContent = e.target.value || u.username;
-      });
-      $("set-custom-status").addEventListener("input", (e) => {
-        $("prev-custom").textContent = e.target.value;
-      });
+      $("set-display-name").addEventListener("input", (e) => { $("prev-name").textContent = e.target.value || u.username; });
+      $("set-pronouns").addEventListener("input", (e) => { $("prev-pronouns").textContent = e.target.value ? `• ${e.target.value}` : ""; });
+      $("set-custom-status").addEventListener("input", (e) => { $("prev-custom").textContent = e.target.value; });
+      $("set-about-me").addEventListener("input", (e) => { $("prev-about").textContent = e.target.value || "Sem bio ainda."; });
       $("set-avatar-color").addEventListener("input", (e) => {
-        $("prev-banner").style.background = e.target.value;
+        $("prev-banner").style.backgroundColor = e.target.value;
         $("prev-avatar").style.background = e.target.value;
       });
       $("set-status").addEventListener("change", (e) => {
@@ -490,15 +624,16 @@ export async function openSettingsModal(initialTab = "account") {
         try {
           const body = {
             display_name: $("set-display-name").value.trim(),
+            pronouns: $("set-pronouns").value.trim(),
             custom_status: $("set-custom-status").value.trim(),
+            about_me: $("set-about-me").value.trim(),
             status: $("set-status").value,
             avatar_color: $("set-avatar-color").value,
           };
           const avatarFile = $("set-avatar-file").files?.[0];
-          if (avatarFile) {
-            const up = await api.uploadFile(avatarFile);
-            body.avatar_url = up.url;
-          }
+          if (avatarFile) body.avatar_url = (await api.uploadFile(avatarFile)).url;
+          const bannerFile = $("set-banner-file").files?.[0];
+          if (bannerFile) body.banner_url = (await api.uploadFile(bannerFile)).url;
           state.user = await api.updateMe(body);
           ui.renderUserPanel();
           renderSettingsModal();
@@ -506,6 +641,58 @@ export async function openSettingsModal(initialTab = "account") {
         } catch (err) {
           showToast(err.message, "error");
         }
+      });
+    } else if (activeTab === "privacy") {
+      pane.innerHTML = `
+        <h2 class="dc-section-title">Privacidade e Segurança</h2>
+        <form id="tab-privacy-form" style="margin-bottom:24px">
+          <div class="dc-switch-row">
+            <div><div style="font-weight:600">Permitir pedidos de amizade</div><div style="font-size:12px;color:var(--text-muted)">Outras pessoas podem enviar solicitações pelo seu @usuário.</div></div>
+            ${renderSwitch("set-allow-friends", u.allow_friend_requests !== 0)}
+          </div>
+          <div class="dc-switch-row">
+            <div><div style="font-weight:600">Permitir Mensagens Diretas (DM)</div><div style="font-size:12px;color:var(--text-muted)">Se desativado, amigos não conseguem enviar novas DMs para você.</div></div>
+            ${renderSwitch("set-allow-dms", u.allow_dms !== 0)}
+          </div>
+          <div class="modal-actions" style="margin-top:16px">
+            <button type="submit" class="btn-green">Salvar Privacidade</button>
+          </div>
+        </form>
+        <div class="dc-field-label" style="margin-bottom:8px">USUÁRIOS BLOQUEADOS</div>
+        <div id="blocked-users-list"><span style="font-size:13px;color:var(--text-muted)">Carregando...</span></div>
+      `;
+      $("tab-privacy-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        state.user = await api.updateMe({
+          allow_friend_requests: $("set-allow-friends").checked,
+          allow_dms: $("set-allow-dms").checked,
+        });
+        showToast("Privacidade atualizada!", "success");
+      });
+      api.getBlocks().then((blocks) => {
+        const box = $("blocked-users-list");
+        if (!box) return;
+        if (!blocks.length) {
+          box.innerHTML = `<span style="font-size:13px;color:var(--text-muted)">Você não bloqueou ninguém.</span>`;
+          return;
+        }
+        box.innerHTML = blocks
+          .map(
+            (b) => `
+          <div class="channel-manage-row">
+            <span style="flex:1"><strong>${escapeHtml(b.display_name)}</strong> (@${escapeHtml(b.username)})</span>
+            <button type="button" class="btn-ghost btn-sm" data-unblock-id="${b.id}">Desbloquear</button>
+          </div>
+        `
+          )
+          .join("");
+        box.querySelectorAll("[data-unblock-id]").forEach((btn) => {
+          btn.onclick = async () => {
+            await api.unblockUser(btn.dataset.unblockId);
+            renderSettingsModal();
+            showToast("Usuário desbloqueado.", "info");
+          };
+        });
       });
     } else if (activeTab === "voice") {
       pane.innerHTML = `
@@ -530,12 +717,7 @@ export async function openSettingsModal(initialTab = "account") {
           <div class="form-group">
             <label>QUALIDADE PADRÃO DA LIVE</label>
             <select id="set-live-quality">
-              ${Object.entries(SCREEN_QUALITY_PRESETS)
-                .map(
-                  ([k, v]) =>
-                    `<option value="${k}" ${state.liveQuality === k ? "selected" : ""}>${escapeHtml(v.label)}</option>`
-                )
-                .join("")}
+              ${Object.entries(SCREEN_QUALITY_PRESETS).map(([k, v]) => `<option value="${k}" ${state.liveQuality === k ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("")}
             </select>
           </div>
           <div class="dc-switch-row">
@@ -574,57 +756,69 @@ export async function openSettingsModal(initialTab = "account") {
         state.pttEnabled = ptt;
         localStorage.setItem("sherex_ptt", ptt ? "1" : "0");
         rtc.setPushToTalk(ptt);
-
         state.liveQuality = $("set-live-quality").value;
         localStorage.setItem("sherex_live_quality", state.liveQuality);
         rtc.screenQuality = state.liveQuality;
-
         await rtc.setInputDevice($("set-audio-in").value);
         await rtc.setOutputDevice($("set-audio-out").value);
         renderVoiceStage();
         showToast("Configurações de voz salvas!", "success");
       });
     } else if (activeTab === "chat") {
+      const curTheme = localStorage.getItem("sherex_theme") || "dark";
+      const curFont = localStorage.getItem("sherex_font_size") || "15";
       pane.innerHTML = `
         <h2 class="dc-section-title">Aparência</h2>
-        <div class="dc-account-card" style="padding:14px 16px;margin-bottom:20px;background:#313338">
+        <div class="dc-account-card" style="padding:14px 16px;margin-bottom:20px;background:var(--bg-primary)">
           <div style="display:flex;gap:14px;align-items:flex-start">
             <div class="avatar" style="width:40px;height:40px;flex-shrink:0;background:${escapeHtml(u.avatar_color || "#5865F2")}">${avatarInner(u)}</div>
             <div>
               <div style="font-weight:600;font-size:15px">${escapeHtml(u.display_name)} <span style="font-size:11px;color:var(--text-muted);font-weight:400">Hoje às 12:00</span></div>
-              <div style="margin-top:2px;font-size:14px">Veja como as mensagens aparecem no chat do Sherex!</div>
+              <div style="margin-top:2px;font-size:14px">Veja como o tema e a fonte aparecem no Sherex!</div>
             </div>
           </div>
         </div>
         <form id="tab-chat-form">
-          <div class="dc-switch-row">
-            <div>
-              <div style="font-weight:600">Modo Compacto</div>
-              <div style="font-size:12px;color:var(--text-muted)">Reduz o espaçamento vertical entre mensagens.</div>
+          <div class="dc-grid-2">
+            <div class="form-group">
+              <label>TEMA DO CLIENTE</label>
+              <select id="set-theme">
+                <option value="dark" ${curTheme === "dark" ? "selected" : ""}>Escuro Padrão (Discord)</option>
+                <option value="amoled" ${curTheme === "amoled" ? "selected" : ""}>Meia-Noite (AMOLED)</option>
+                <option value="light" ${curTheme === "light" ? "selected" : ""}>Claro</option>
+              </select>
             </div>
+            <div class="form-group">
+              <label>ESCALA DE FONTE</label>
+              <select id="set-font-size">
+                <option value="14" ${curFont === "14" ? "selected" : ""}>Pequena (14px)</option>
+                <option value="15" ${curFont === "15" ? "selected" : ""}>Padrão (15px)</option>
+                <option value="16" ${curFont === "16" ? "selected" : ""}>Grande (16px)</option>
+              </select>
+            </div>
+          </div>
+          <div class="dc-switch-row">
+            <div><div style="font-weight:600">Modo Compacto</div><div style="font-size:12px;color:var(--text-muted)">Reduz o espaçamento vertical entre mensagens.</div></div>
             ${renderSwitch("set-compact-chat", state.compactChat)}
           </div>
           <div class="dc-switch-row">
-            <div>
-              <div style="font-weight:600">Sons do Aplicativo</div>
-              <div style="font-size:12px;color:var(--text-muted)">Tocar efeitos ao entrar/sair de calls e receber mensagens.</div>
-            </div>
+            <div><div style="font-weight:600">Sons do Aplicativo</div><div style="font-size:12px;color:var(--text-muted)">Tocar efeitos ao entrar/sair de calls e receber mensagens.</div></div>
             ${renderSwitch("set-sounds-enabled", state.soundsEnabled)}
           </div>
           <div class="dc-switch-row">
-            <div>
-              <div style="font-weight:600">Barra de Membros</div>
-              <div style="font-size:12px;color:var(--text-muted)">Exibir lista lateral de membros nos servidores por padrão.</div>
-            </div>
+            <div><div style="font-weight:600">Barra de Membros</div><div style="font-size:12px;color:var(--text-muted)">Exibir lista lateral de membros nos servidores por padrão.</div></div>
             ${renderSwitch("set-show-members", state.showMembers)}
           </div>
           <div class="modal-actions" style="margin-top:18px">
-            <button type="submit" class="btn-green">Aplicar Preferências</button>
+            <button type="submit" class="btn-green">Aplicar Aparência</button>
           </div>
         </form>
       `;
       $("tab-chat-form").addEventListener("submit", (e) => {
         e.preventDefault();
+        localStorage.setItem("sherex_theme", $("set-theme").value);
+        localStorage.setItem("sherex_font_size", $("set-font-size").value);
+        applyAppearancePrefs();
         state.compactChat = $("set-compact-chat").checked;
         state.soundsEnabled = $("set-sounds-enabled").checked;
         state.showMembers = $("set-show-members").checked;
@@ -632,8 +826,51 @@ export async function openSettingsModal(initialTab = "account") {
         localStorage.setItem("sherex_sounds", state.soundsEnabled ? "1" : "0");
         ui.renderChatMessages(false);
         ui.renderMembersSidebar();
-        showToast("Preferências aplicadas!", "success");
+        showToast("Aparência aplicada!", "success");
       });
+    } else if (activeTab === "notifications") {
+      const deskNotif = localStorage.getItem("sherex_desktop_notif") === "1";
+      const dndMute = localStorage.getItem("sherex_dnd_mute") !== "0";
+      pane.innerHTML = `
+        <h2 class="dc-section-title">Notificações</h2>
+        <div class="dc-switch-row">
+          <div><div style="font-weight:600">Notificações na Área de Trabalho</div><div style="font-size:12px;color:var(--text-muted)">Exibir avisos do navegador quando receber menções ou DMs em segundo plano.</div></div>
+          ${renderSwitch("set-desk-notif", deskNotif)}
+        </div>
+        <div class="dc-switch-row">
+          <div><div style="font-weight:600">Silenciar sons no modo Não Perturbe</div><div style="font-size:12px;color:var(--text-muted)">Impede toques de mensagens e notificações quando estiver em Não Perturbe.</div></div>
+          ${renderSwitch("set-dnd-mute", dndMute)}
+        </div>
+      `;
+      $("set-desk-notif").addEventListener("change", async (e) => {
+        if (e.target.checked && "Notification" in window && Notification.permission !== "granted") {
+          const perm = await Notification.requestPermission();
+          if (perm !== "granted") {
+            e.target.checked = false;
+            showToast("Permissão de notificação negada pelo navegador.", "error");
+            return;
+          }
+        }
+        localStorage.setItem("sherex_desktop_notif", e.target.checked ? "1" : "0");
+        showToast("Preferência de notificação salva!", "success");
+      });
+      $("set-dnd-mute").addEventListener("change", (e) => {
+        localStorage.setItem("sherex_dnd_mute", e.target.checked ? "1" : "0");
+        showToast("Preferência salva!", "success");
+      });
+    } else if (activeTab === "keybinds") {
+      pane.innerHTML = `
+        <h2 class="dc-section-title">Atalhos de Teclado</h2>
+        <div class="dc-account-fields" style="margin:0">
+          <div class="dc-field-row"><div><div class="dc-field-label">BUSCAR MENSAGENS</div><div class="dc-field-val">Abrir pesquisa no canal ou DM atual</div></div><span class="dc-role-pill">Ctrl + F</span></div>
+          <div class="dc-field-row"><div><div class="dc-field-label">EDITAR ÚLTIMA MENSAGEM</div><div class="dc-field-val">Com a barra de texto vazia</div></div><span class="dc-role-pill">Seta ↑</span></div>
+          <div class="dc-field-row"><div><div class="dc-field-label">FECHAR CONFIGURAÇÕES / CANCELAR RESPOSTA</div><div class="dc-field-val">Fecha telas sobrepostas</div></div><span class="dc-role-pill">ESC</span></div>
+          <div class="dc-field-row">
+            <div><div class="dc-field-label">PUSH-TO-TALK</div><div class="dc-field-val">Ativo na aba Voz e Vídeo</div></div>
+            <span class="dc-role-pill">${escapeHtml(state.pttKey)}</span>
+          </div>
+        </div>
+      `;
     }
   };
 
