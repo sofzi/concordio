@@ -573,9 +573,12 @@ async function bootstrap(forceEnter = false) {
   }
 
   try {
-    state.user = await api.me();
     await enterApp();
   } catch (err) {
+    if (state.ws) {
+      state.ws.close();
+      state.ws = null;
+    }
     if (err && err.status === 401) {
       setToken("");
       showAuth(false);
@@ -630,11 +633,13 @@ async function enterApp() {
       ? api.getDmMessages(state.activeDmUserId).catch(() => null)
       : Promise.resolve([]);
 
-  const [servers, friendsData, initMsgs] = await Promise.all([
+  const [me, servers, friendsData, initMsgs] = await Promise.all([
+    state.user ? Promise.resolve(state.user) : api.me(),
     api.getServers(),
     api.getFriends(),
     msgPromise,
   ]);
+  state.user = me;
   state.servers = servers;
   state.friendsData = friendsData;
 
