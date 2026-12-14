@@ -772,7 +772,11 @@ async def send_dm_message(
             "avatar_color": current_user["avatar_color"],
             "avatar_url": current_user.get("avatar_url", ""),
         }
-        attach_message_extras(conn, [msg], "dm_messages")
+        if reply_to_id:
+            attach_message_extras(conn, [msg], "dm_messages")
+        else:
+            msg["reactions"] = []
+            msg["reply_to"] = None
         if random.randint(1, 25) == 1:
             prune_dm_messages(conn, current_user["id"], friend_id)
 
@@ -1240,7 +1244,11 @@ async def send_channel_message(
             "role_name": member["role_name"] if member else "",
             "role_color": member["role_color"] if member else "",
         }
-        attach_message_extras(conn, [msg], "messages")
+        if reply_to_id:
+            attach_message_extras(conn, [msg], "messages")
+        else:
+            msg["reactions"] = []
+            msg["reply_to"] = None
         if random.randint(1, 25) == 1:
             prune_channel_messages(conn, channel_id)
 
@@ -2176,6 +2184,113 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
             ev_type = data.get("type")
             if ev_type == "ping":
                 await websocket.send_json({"type": "pong"})
+                continue
+
+            if ev_type == "chat_send":
+                content = str(data.get("content") or "").strip()[:4000]
+                if not content:
+                    continue
+                ch_id = data.get("channel_id")
+                dm_uid = data.get("dm_user_id")
+                msg_id = str(uuid.uuid4())
+                now = utc_now()
+
+                if ch_id:
+                    def _prep_and_save_channel():
+                        with db_session() as conn:
+                            ch = conn.execute(
+                                "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+                                (ch_id,),
+                            ).fetchone()
+                            if not ch:
+                                return None, None, "Canal não encontrado."
+                            mem = conn.execute(
+                                "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
+                                (ch["server_id"], user_id),
+                            ).fetchone()
+                            if not mem:
+                                return None, None, "Sem acesso ao canal."
+                            slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
+                            if slow_sec > 0 and ch["owner_id"] != user_id:
+                                last_msg = conn.execute(
+                                    "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
+                                    (ch_id, user_id),
+                                ).fetchone()
+                                if last_msg:
+                                    try:
+                                        elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
+                                        if elapsed < slow_sec:
+                                            return None, None, f"Modo lento ativo: aguarde {max(1, int(slow_sec - elapsed + 0.99))}s."
+                                    except ValueError:
+                                        pass
+                            conn.execute(
+                                "INSERT INTO messages (id, channel_id, author_id, content, attachment_url, attachment_name, reply_to_id, created_at) VALUES (?, ?, ?, ?, '', '', '', ?)",
+                                (msg_id, ch_id, user_id, content, now),
+                            )
+                            return ch["server_id"], dict(mem), None
+
+                    srv_id, mem, err_msg = await asyncio.to_thread(_prep_and_save_channel)
+                    if err_msg:
+                        await websocket.send_json({"type": "chat_error", "detail": err_msg})
+                        continue
+                    msg = {
+                        "id": msg_id,
+                        "channel_id": ch_id,
+                        "server_id": srv_id,
+                        "author_id": user_id,
+                        "content": content,
+                        "attachment_url": "",
+                        "attachment_name": "",
+                        "reply_to_id": "",
+                        "reply_to": None,
+                        "reactions": [],
+                        "is_pinned": 0,
+                        "edited_at": "",
+                        "created_at": now,
+                        "username": user["username"],
+                        "display_name": user["display_name"],
+                        "avatar_color": user["avatar_color"],
+                        "avatar_url": user.get("avatar_url", ""),
+                        "role_name": mem.get("role_name", ""),
+                        "role_color": mem.get("role_color", ""),
+                    }
+                    asyncio.create_task(
+                        manager.broadcast_to_users(
+                            get_server_member_ids(srv_id),
+                            {"type": "channel_message", "message": msg},
+                        )
+                    )
+                elif dm_uid and are_friends(user_id, dm_uid):
+                    def _save_dm():
+                        with db_session() as conn:
+                            conn.execute(
+                                "INSERT INTO dm_messages (id, sender_id, receiver_id, content, attachment_url, attachment_name, reply_to_id, created_at) VALUES (?, ?, ?, ?, '', '', '', ?)",
+                                (msg_id, user_id, dm_uid, content, now),
+                            )
+                    msg = {
+                        "id": msg_id,
+                        "sender_id": user_id,
+                        "receiver_id": dm_uid,
+                        "content": content,
+                        "attachment_url": "",
+                        "attachment_name": "",
+                        "reply_to_id": "",
+                        "reply_to": None,
+                        "reactions": [],
+                        "is_pinned": 0,
+                        "edited_at": "",
+                        "created_at": now,
+                        "username": user["username"],
+                        "display_name": user["display_name"],
+                        "avatar_color": user["avatar_color"],
+                        "avatar_url": user.get("avatar_url", ""),
+                    }
+                    asyncio.create_task(
+                        manager.broadcast_to_users(
+                            [user_id, dm_uid], {"type": "dm_message", "message": msg}
+                        )
+                    )
+                    asyncio.create_task(asyncio.to_thread(_save_dm))
                 continue
 
             if ev_type == "typing":

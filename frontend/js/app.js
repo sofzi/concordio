@@ -182,8 +182,19 @@ function upsertIncomingMessage(msg) {
       m.content === msg.content
   );
   if (tempIdx !== -1) {
+    const oldTempId = state.messages[tempIdx].id;
     state.messages[tempIdx] = msg;
-    renderChatMessages(false);
+    const el = document.querySelector(`[data-msg-id="${oldTempId}"]`);
+    if (el) {
+      el.dataset.msgId = msg.id;
+      el.querySelectorAll("[data-reply-msg],[data-quick-react],[data-pin-msg],[data-edit-msg],[data-del-msg]").forEach((b) => {
+        for (const attr of ["replyMsg", "quickReact", "pinMsg", "editMsg", "delMsg"]) {
+          if (b.dataset[attr] === oldTempId) b.dataset[attr] = msg.id;
+        }
+      });
+    } else {
+      renderChatMessages(false);
+    }
   } else {
     state.messages.push(msg);
     renderChatMessages(true);
@@ -380,6 +391,16 @@ async function handleWsEvent(data) {
       } else if (data.action === "decline" && data.from_user) {
         showToast(`${data.from_user.display_name} recusou a chamada.`, "info");
       }
+      break;
+    }
+
+    case "chat_error": {
+      const idx = [...state.messages].reverse().findIndex((m) => String(m.id).startsWith("temp-"));
+      if (idx !== -1) {
+        state.messages.splice(state.messages.length - 1 - idx, 1);
+        renderChatMessages(false);
+      }
+      if (data.detail) showToast(data.detail, "error");
       break;
     }
 
@@ -1646,6 +1667,18 @@ function renderChatView(container) {
     renderChatMessages(true);
 
     try {
+      if (state.ws && state.ws.readyState === WebSocket.OPEN && !reply_to_id) {
+        wsSend({
+          type: "chat_send",
+          content,
+          channel_id: isDm ? null : state.activeChannelId,
+          dm_user_id: isDm ? state.activeDmUserId : null,
+        });
+        const cacheKey = isDm ? `dm:${state.activeDmUserId}` : `ch:${state.activeChannelId}`;
+        state.messageCache.set(cacheKey, state.messages);
+        return;
+      }
+
       const saved = isDm
         ? await api.sendDmMessage(state.activeDmUserId, { content, reply_to_id })
         : await api.sendChannelMessage(state.activeChannelId, { content, reply_to_id });
@@ -1834,7 +1867,7 @@ function renderChatMessages(scrollBottom = false) {
 
     if (compact) {
       html += `
-        <div class="msg-group compact ${mentionedClass}">
+        <div class="msg-group compact ${mentionedClass}" data-msg-id="${m.id}">
           ${actionsHtml}
           <div class="msg-content-wrap">
             ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}${pinTag}</div>` : ""}
@@ -1846,7 +1879,7 @@ function renderChatMessages(scrollBottom = false) {
       `;
     } else {
       html += `
-        <div class="msg-group ${mentionedClass}">
+        <div class="msg-group ${mentionedClass}" data-msg-id="${m.id}">
           ${actionsHtml}
           <div class="msg-avatar" data-profile-uid="${authorId}" style="cursor:pointer;background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
           <div class="msg-content-wrap">

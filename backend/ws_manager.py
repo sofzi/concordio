@@ -1,6 +1,8 @@
 """WebSocket connection, presence, and voice/WebRTC signaling manager."""
 
+import asyncio
 from collections import defaultdict
+import json
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from fastapi import WebSocket
 
@@ -41,28 +43,44 @@ class ConnectionManager:
         """Return all currently connected user IDs."""
         return list(self.user_sockets.keys())
 
+    async def _send_raw(self, user_id: str, ws: WebSocket, payload_text: str) -> None:
+        try:
+            await ws.send_text(payload_text)
+        except Exception:
+            self.disconnect(user_id, ws)
+
     async def send_to_user(self, user_id: str, event: dict) -> None:
         """Send a JSON event to all active sockets of a single user."""
         sockets = list(self.user_sockets.get(user_id, ()))
-        dead: List[WebSocket] = []
-        for ws in sockets:
-            try:
-                await ws.send_json(event)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(user_id, ws)
+        if not sockets:
+            return
+        payload_text = json.dumps(event)
+        if len(sockets) == 1:
+            await self._send_raw(user_id, sockets[0], payload_text)
+        else:
+            await asyncio.gather(*(self._send_raw(user_id, ws, payload_text) for ws in sockets))
 
     async def broadcast_to_users(self, user_ids: Iterable[str], event: dict) -> None:
-        """Send a JSON event to a specific set of user IDs."""
-        for uid in set(user_ids):
-            if uid in self.user_sockets:
-                await self.send_to_user(uid, event)
+        """Send a JSON event to a specific set of user IDs concurrently."""
+        payload_text = json.dumps(event)
+        tasks = [
+            self._send_raw(uid, ws, payload_text)
+            for uid in set(user_ids)
+            for ws in list(self.user_sockets.get(uid, ()))
+        ]
+        if tasks:
+            await asyncio.gather(*tasks)
 
     async def broadcast_all(self, event: dict) -> None:
-        """Send a JSON event to every connected user."""
-        for uid in list(self.user_sockets.keys()):
-            await self.send_to_user(uid, event)
+        """Send a JSON event to every connected user concurrently."""
+        payload_text = json.dumps(event)
+        tasks = [
+            self._send_raw(uid, ws, payload_text)
+            for uid, socks in list(self.user_sockets.items())
+            for ws in list(socks)
+        ]
+        if tasks:
+            await asyncio.gather(*tasks)
 
     def join_voice(
         self,
