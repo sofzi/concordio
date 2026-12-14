@@ -1009,6 +1009,73 @@ function renderMembersSidebar() {
     <div class="member-group-title">OFFLINE — ${offline.length}</div>
     ${offline.map((m) => renderRow(m, true)).join("")}
   `;
+
+  sidebar.querySelectorAll("[data-member-id]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const m = srv.members.find((x) => x.id === row.dataset.memberId);
+      if (m) openUserProfileCard(m);
+    });
+  });
+}
+
+function openUserProfileCard(userObj) {
+  if (!userObj) return;
+  const isMe = state.user && userObj.id === state.user.id;
+  const isFriend = state.friendsData.friends.some((f) => f.id === userObj.id);
+  const statusLabels = { online: "Online", idle: "Ausente", dnd: "Não Perturbe", offline: "Offline", invisible: "Offline" };
+  const st = userObj.effective_status || userObj.status || "offline";
+
+  openModal(`
+    <div style="margin:-24px -24px 0">
+      <div class="profile-pop-banner" style="background:${escapeHtml(userObj.avatar_color || "#5865F2")};height:76px;border-radius:8px 8px 0 0"></div>
+      <div class="profile-pop-avatar-wrap" style="width:82px;height:82px;margin:-41px 0 10px 20px">
+        <div class="avatar" style="background:${escapeHtml(userObj.avatar_color || "#5865F2")};font-size:28px">${avatarInner(userObj)}</div>
+        <span class="status-dot ${st}" style="width:18px;height:18px"></span>
+      </div>
+    </div>
+    <div style="padding:4px 0 6px">
+      <div style="font-size:20px;font-weight:700;color:${userObj.role_color ? escapeHtml(userObj.role_color) : "var(--text-primary)"}">
+        ${escapeHtml(userObj.display_name)}${userObj.role_name ? `<span class="role-badge">${escapeHtml(userObj.role_name)}</span>` : ""}
+      </div>
+      <div style="font-size:13px;color:var(--text-muted);margin-bottom:10px">@${escapeHtml(userObj.username)} • ${statusLabels[st] || "Offline"}</div>
+      ${userObj.custom_status ? `<div style="background:var(--bg-tertiary);padding:8px 10px;border-radius:6px;font-size:13px;margin-bottom:12px">${escapeHtml(userObj.custom_status)}</div>` : ""}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        ${
+          isMe
+            ? `<button type="button" class="btn-blurple btn-sm" id="card-edit-me-btn">Editar Perfil</button>`
+            : isFriend
+            ? `<button type="button" class="btn-blurple btn-sm icon-inline" id="card-dm-btn">${icons.chat} <span>Enviar Mensagem</span></button>
+               <button type="button" class="btn-green btn-sm icon-inline" id="card-call-btn">${icons.phone} <span>Ligar</span></button>`
+            : `<button type="button" class="btn-green btn-sm" id="card-add-friend-btn">Adicionar Amigo</button>`
+        }
+        <button type="button" class="btn-ghost btn-sm" id="card-close-btn">Fechar</button>
+      </div>
+    </div>
+  `);
+
+  $("card-close-btn")?.addEventListener("click", closeModal);
+  $("card-edit-me-btn")?.addEventListener("click", () => {
+    closeModal();
+    openSettingsModal("profile");
+  });
+  $("card-dm-btn")?.addEventListener("click", () => {
+    closeModal();
+    openDm(userObj.id);
+  });
+  $("card-call-btn")?.addEventListener("click", () => {
+    closeModal();
+    startDmCall(userObj);
+  });
+  $("card-add-friend-btn")?.addEventListener("click", async () => {
+    try {
+      const res = await api.addFriend(userObj.username);
+      showToast(res.status === "accepted" ? "Agora vocês são amigos!" : "Pedido de amizade enviado!", "success");
+      state.friendsData = await api.getFriends();
+      closeModal();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
 }
 
 function renderMainBody() {
@@ -1383,11 +1450,11 @@ function renderChatMessages(scrollBottom = false) {
       html += `
         <div class="msg-group ${mentionedClass}">
           ${actionsHtml}
-          <div class="msg-avatar" style="background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
+          <div class="msg-avatar" data-profile-uid="${authorId}" style="cursor:pointer;background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
           <div class="msg-content-wrap">
             ${replyHtml}
             <div class="msg-header">
-              <span class="msg-author" style="${m.role_color ? `color:${escapeHtml(m.role_color)}` : ""}">${escapeHtml(m.display_name)}</span>
+              <span class="msg-author" data-profile-uid="${authorId}" style="cursor:pointer;${m.role_color ? `color:${escapeHtml(m.role_color)}` : ""}">${escapeHtml(m.display_name)}</span>
               <span class="msg-time">${formatTime(m.created_at)}</span>
               ${pinTag}
             </div>
@@ -1401,6 +1468,17 @@ function renderChatMessages(scrollBottom = false) {
   }
 
   box.innerHTML = html;
+
+  box.querySelectorAll("[data-profile-uid]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const uid = el.dataset.profileUid;
+      const srv = state.servers.find((s) => s.id === state.activeServerId);
+      const member = srv?.members.find((x) => x.id === uid) || state.friendsData.friends.find((x) => x.id === uid);
+      const msgUser = state.messages.find((x) => (x.author_id || x.sender_id) === uid);
+      openUserProfileCard(member || (msgUser ? { id: uid, ...msgUser } : null));
+    });
+  });
 
   box.querySelectorAll(".msg-group").forEach((grp) => {
     grp.addEventListener("click", (e) => {
