@@ -723,6 +723,7 @@ function renderSidebar() {
 
   if (state.viewMode === "home") {
     $("sidebar-title").textContent = "Mensagens Diretas";
+    $("sidebar-header").onclick = null;
     actionBtn.classList.add("hidden");
 
     const pendingCount = state.friendsData.incoming.length;
@@ -769,7 +770,15 @@ function renderSidebar() {
   actionBtn.classList.remove("hidden");
   actionBtn.title = "Configurações e Convite do Servidor";
   actionBtn.innerHTML = icons.settings;
-  actionBtn.onclick = () => openServerSettingsModal(srv);
+  actionBtn.onclick = (e) => {
+    e.stopPropagation();
+    openServerSettingsModal(srv);
+  };
+  $("sidebar-header").onclick = (e) => {
+    if (e.target.closest("#sidebar-action-btn")) return;
+    e.stopPropagation();
+    openServerDropdown(srv, $("sidebar-header").getBoundingClientRect());
+  };
 
   const textChannels = srv.channels.filter((c) => c.type === "text");
   const voiceChannels = srv.channels.filter((c) => c.type === "voice");
@@ -1506,6 +1515,13 @@ function renderChatMessages(scrollBottom = false) {
   });
 
   box.querySelectorAll(".msg-group").forEach((grp) => {
+    grp.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const replyBtn = grp.querySelector("[data-reply-msg]");
+      const msgId = replyBtn ? replyBtn.dataset.replyMsg : null;
+      const m = msgId ? state.messages.find((x) => x.id === msgId) : null;
+      if (m) openMessageContextMenu(m, e.clientX, e.clientY);
+    });
     grp.addEventListener("click", (e) => {
       if (e.target.closest("button, a")) return;
       const wasSelected = grp.classList.contains("selected");
@@ -2028,7 +2044,107 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
       state.user = null;
       if (state.ws) state.ws.close();
       closeSettingsScreen();
-      bootstrap();
+      function closeContextMenu() {
+  $("context-menu")?.classList.add("hidden");
+}
+
+document.addEventListener("click", (e) => {
+  const cm = $("context-menu");
+  if (cm && !cm.classList.contains("hidden") && !cm.contains(e.target)) {
+    cm.classList.add("hidden");
+  }
+});
+
+function openServerDropdown(srv, rect) {
+  const menu = $("context-menu");
+  if (!menu) return;
+  menu.innerHTML = `
+    <button type="button" class="dropdown-item" id="dd-invite"><span>Convidar Pessoas</span>${icons.link}</button>
+    <button type="button" class="dropdown-item" id="dd-settings"><span>Configurações do Servidor</span>${icons.settings}</button>
+    <div class="profile-pop-divider"></div>
+    <button type="button" class="dropdown-item" id="dd-new-text"><span>Criar Canal de Texto</span><span>#</span></button>
+    <button type="button" class="dropdown-item" id="dd-new-voice"><span>Criar Canal de Voz</span>${icons.speaker}</button>
+  `;
+  menu.style.left = `${Math.max(8, rect.left + 8)}px`;
+  menu.style.top = `${rect.bottom + 4}px`;
+  menu.classList.remove("hidden");
+
+  $("dd-invite").onclick = () => {
+    closeContextMenu();
+    const invUrl = `${location.origin}/?invite=${srv.invite_code}`;
+    navigator.clipboard?.writeText(invUrl);
+    showToast(`Link copiado: ${invUrl}`, "success");
+  };
+  $("dd-settings").onclick = () => {
+    closeContextMenu();
+    openServerSettingsModal(srv);
+  };
+  $("dd-new-text").onclick = () => {
+    closeContextMenu();
+    openCreateChannelModal("text");
+  };
+  $("dd-new-voice").onclick = () => {
+    closeContextMenu();
+    openCreateChannelModal("voice");
+  };
+}
+
+function openMessageContextMenu(m, x, y) {
+  const menu = $("context-menu");
+  if (!menu) return;
+  const isDm = state.viewMode === "home";
+  const authorId = m.author_id || m.sender_id;
+  const isMine = authorId === state.user.id;
+  const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
+  const canDelete = isMine || (!isDm && srv && srv.owner_id === state.user.id);
+
+  menu.innerHTML = `
+    <button type="button" class="dropdown-item" id="cm-reply"><span>Responder</span>${icons.reply}</button>
+    <button type="button" class="dropdown-item" id="cm-react"><span>Reagir</span>${icons.smile}</button>
+    ${!isDm ? `<button type="button" class="dropdown-item" id="cm-pin"><span>${m.is_pinned ? "Desafixar" : "Fixar Mensagem"}</span>${icons.pin}</button>` : ""}
+    ${m.content ? `<button type="button" class="dropdown-item" id="cm-copy"><span>Copiar Texto</span>${icons.link}</button>` : ""}
+    ${isMine ? `<button type="button" class="dropdown-item" id="cm-edit"><span>Editar Mensagem</span>${icons.edit}</button>` : ""}
+    ${canDelete ? `<div class="profile-pop-divider"></div><button type="button" class="dropdown-item danger" id="cm-del"><span>Apagar Mensagem</span>${icons.trash}</button>` : ""}
+  `;
+
+  const left = Math.min(x, window.innerWidth - 225);
+  const top = Math.min(y, window.innerHeight - 250);
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+  menu.classList.remove("hidden");
+
+  $("cm-reply").onclick = () => {
+    closeContextMenu();
+    state.replyTo = { id: m.id, display_name: m.display_name, content: m.content };
+    renderReplyBanner();
+    $("chat-input")?.focus();
+  };
+  $("cm-react").onclick = () => {
+    closeContextMenu();
+    openQuickReactModal(m.id);
+  };
+  $("cm-pin")?.addEventListener("click", async () => {
+    closeContextMenu();
+    const res = await api.togglePinMessage(state.activeChannelId, m.id);
+    showToast(res.is_pinned ? "Mensagem fixada!" : "Mensagem desafixada.", "info");
+  });
+  $("cm-copy")?.addEventListener("click", () => {
+    closeContextMenu();
+    navigator.clipboard?.writeText(m.content || "");
+    showToast("Texto copiado!", "success");
+  });
+  $("cm-edit")?.addEventListener("click", () => {
+    closeContextMenu();
+    openEditMessageModal(m.id);
+  });
+  $("cm-del")?.addEventListener("click", async () => {
+    closeContextMenu();
+    if (isDm) await api.deleteDmMessage(state.activeDmUserId, m.id);
+    else await api.deleteChannelMessage(state.activeChannelId, m.id);
+  });
+}
+
+bootstrap();
     });
     fs.querySelectorAll("[data-stab]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2384,5 +2500,105 @@ document.addEventListener("click", (e) => {
     pop.classList.add("hidden");
   }
 });
+
+function closeContextMenu() {
+  $("context-menu")?.classList.add("hidden");
+}
+
+document.addEventListener("click", (e) => {
+  const cm = $("context-menu");
+  if (cm && !cm.classList.contains("hidden") && !cm.contains(e.target)) {
+    cm.classList.add("hidden");
+  }
+});
+
+function openServerDropdown(srv, rect) {
+  const menu = $("context-menu");
+  if (!menu) return;
+  menu.innerHTML = `
+    <button type="button" class="dropdown-item" id="dd-invite"><span>Convidar Pessoas</span>${icons.link}</button>
+    <button type="button" class="dropdown-item" id="dd-settings"><span>Configurações do Servidor</span>${icons.settings}</button>
+    <div class="profile-pop-divider"></div>
+    <button type="button" class="dropdown-item" id="dd-new-text"><span>Criar Canal de Texto</span><span>#</span></button>
+    <button type="button" class="dropdown-item" id="dd-new-voice"><span>Criar Canal de Voz</span>${icons.speaker}</button>
+  `;
+  menu.style.left = `${Math.max(8, rect.left + 8)}px`;
+  menu.style.top = `${rect.bottom + 4}px`;
+  menu.classList.remove("hidden");
+
+  $("dd-invite").onclick = () => {
+    closeContextMenu();
+    const invUrl = `${location.origin}/?invite=${srv.invite_code}`;
+    navigator.clipboard?.writeText(invUrl);
+    showToast(`Link copiado: ${invUrl}`, "success");
+  };
+  $("dd-settings").onclick = () => {
+    closeContextMenu();
+    openServerSettingsModal(srv);
+  };
+  $("dd-new-text").onclick = () => {
+    closeContextMenu();
+    openCreateChannelModal("text");
+  };
+  $("dd-new-voice").onclick = () => {
+    closeContextMenu();
+    openCreateChannelModal("voice");
+  };
+}
+
+function openMessageContextMenu(m, x, y) {
+  const menu = $("context-menu");
+  if (!menu) return;
+  const isDm = state.viewMode === "home";
+  const authorId = m.author_id || m.sender_id;
+  const isMine = authorId === state.user.id;
+  const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
+  const canDelete = isMine || (!isDm && srv && srv.owner_id === state.user.id);
+
+  menu.innerHTML = `
+    <button type="button" class="dropdown-item" id="cm-reply"><span>Responder</span>${icons.reply}</button>
+    <button type="button" class="dropdown-item" id="cm-react"><span>Reagir</span>${icons.smile}</button>
+    ${!isDm ? `<button type="button" class="dropdown-item" id="cm-pin"><span>${m.is_pinned ? "Desafixar" : "Fixar Mensagem"}</span>${icons.pin}</button>` : ""}
+    ${m.content ? `<button type="button" class="dropdown-item" id="cm-copy"><span>Copiar Texto</span>${icons.link}</button>` : ""}
+    ${isMine ? `<button type="button" class="dropdown-item" id="cm-edit"><span>Editar Mensagem</span>${icons.edit}</button>` : ""}
+    ${canDelete ? `<div class="profile-pop-divider"></div><button type="button" class="dropdown-item danger" id="cm-del"><span>Apagar Mensagem</span>${icons.trash}</button>` : ""}
+  `;
+
+  const left = Math.min(x, window.innerWidth - 225);
+  const top = Math.min(y, window.innerHeight - 250);
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+  menu.classList.remove("hidden");
+
+  $("cm-reply").onclick = () => {
+    closeContextMenu();
+    state.replyTo = { id: m.id, display_name: m.display_name, content: m.content };
+    renderReplyBanner();
+    $("chat-input")?.focus();
+  };
+  $("cm-react").onclick = () => {
+    closeContextMenu();
+    openQuickReactModal(m.id);
+  };
+  $("cm-pin")?.addEventListener("click", async () => {
+    closeContextMenu();
+    const res = await api.togglePinMessage(state.activeChannelId, m.id);
+    showToast(res.is_pinned ? "Mensagem fixada!" : "Mensagem desafixada.", "info");
+  });
+  $("cm-copy")?.addEventListener("click", () => {
+    closeContextMenu();
+    navigator.clipboard?.writeText(m.content || "");
+    showToast("Texto copiado!", "success");
+  });
+  $("cm-edit")?.addEventListener("click", () => {
+    closeContextMenu();
+    openEditMessageModal(m.id);
+  });
+  $("cm-del")?.addEventListener("click", async () => {
+    closeContextMenu();
+    if (isDm) await api.deleteDmMessage(state.activeDmUserId, m.id);
+    else await api.deleteChannelMessage(state.activeChannelId, m.id);
+  });
+}
 
 bootstrap();
