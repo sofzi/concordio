@@ -172,6 +172,15 @@ window.addEventListener("online", () => {
   if (getToken() && state.user) connectWebSocket();
 });
 
+function setBoundedCache(map, key, val, maxEntries = 30) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > maxEntries) {
+    const firstKey = map.keys().next().value;
+    map.delete(firstKey);
+  }
+}
+
 function upsertIncomingMessage(msg) {
   if (state.messages.some((m) => m.id === msg.id)) return;
   const senderId = msg.author_id || msg.sender_id;
@@ -197,7 +206,26 @@ function upsertIncomingMessage(msg) {
     }
   } else {
     state.messages.push(msg);
-    renderChatMessages(true);
+    const box = $("chat-messages");
+    if (box && box.querySelector(".msg-group")) {
+      const wasNear = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+      const isDm = state.viewMode === "home";
+      const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
+      const isSrvOwner = srv && srv.owner_id === state.user.id;
+      const prev = state.messages[state.messages.length - 2];
+      const prevAuthor = prev ? (prev.author_id || prev.sender_id) : null;
+      const compact = Boolean(prev && !msg.reply_to && prevAuthor === senderId && (new Date(msg.created_at) - new Date(prev.created_at)) < 5 * 60 * 1000);
+      box.insertAdjacentHTML("beforeend", buildMessageHtml(msg, { isDm, isSrvOwner, compact }));
+      bindMessageContainerEvents(box, isDm);
+      if (wasNear) {
+        box.scrollTop = box.scrollHeight;
+        $("jump-present-btn")?.classList.add("hidden");
+      } else {
+        $("jump-present-btn")?.classList.remove("hidden");
+      }
+    } else {
+      renderChatMessages(true);
+    }
   }
 }
 
@@ -251,6 +279,7 @@ async function handleWsEvent(data) {
       if (state.messageCache.has(cacheKey)) {
         const cached = state.messageCache.get(cacheKey);
         if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
+        setBoundedCache(state.messageCache, cacheKey, cached, 30);
       }
       if (state.viewMode === "server" && state.activeChannelId === msg.channel_id) {
         upsertIncomingMessage(msg);
@@ -303,6 +332,7 @@ async function handleWsEvent(data) {
       if (state.messageCache.has(cacheKey)) {
         const cached = state.messageCache.get(cacheKey);
         if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
+        setBoundedCache(state.messageCache, cacheKey, cached, 30);
       }
       if (state.viewMode === "home" && state.activeDmUserId === peerId) {
         upsertIncomingMessage(msg);
@@ -1675,7 +1705,7 @@ function renderChatView(container) {
           dm_user_id: isDm ? state.activeDmUserId : null,
         });
         const cacheKey = isDm ? `dm:${state.activeDmUserId}` : `ch:${state.activeChannelId}`;
-        state.messageCache.set(cacheKey, state.messages);
+        setBoundedCache(state.messageCache, cacheKey, state.messages, 30);
         return;
       }
 
@@ -1692,7 +1722,7 @@ function renderChatView(container) {
         state.messages.push(saved);
       }
       const cacheKey = isDm ? `dm:${state.activeDmUserId}` : `ch:${state.activeChannelId}`;
-      state.messageCache.set(cacheKey, state.messages);
+      setBoundedCache(state.messageCache, cacheKey, state.messages, 30);
       renderChatMessages(false);
     } catch (err) {
       state.messages = state.messages.filter((m) => m.id !== tempId);
@@ -1740,6 +1770,112 @@ function renderReplyBanner() {
   $("cancel-reply-btn")?.addEventListener("click", () => {
     state.replyTo = null;
     renderReplyBanner();
+  });
+}
+
+function buildMessageHtml(m, { isDm, isSrvOwner, compact }) {
+  const authorId = m.author_id || m.sender_id;
+  const isMine = authorId === state.user.id;
+  const canDelete = isMine || (!isDm && isSrvOwner);
+  const safeAttachment = safeUploadPath(m.attachment_url);
+  const isImg = safeAttachment && /\.(png|jpe?g|gif|webp)$/i.test(safeAttachment);
+  const attachmentHtml = safeAttachment
+    ? `<div class="msg-attachment">${
+        isImg
+          ? `<img src="${escapeHtml(safeAttachment)}" alt="${escapeHtml(m.attachment_name)}" />`
+          : `<a class="file-chip" href="${escapeHtml(safeAttachment)}" target="_blank" rel="noopener noreferrer">📎 ${escapeHtml(m.attachment_name || "Arquivo")}</a>`
+      }</div>`
+    : "";
+  const replyHtml = m.reply_to
+    ? `<div class="msg-reply-ref"><span class="icon-inline">${icons.reply}</span> <strong>${escapeHtml(m.reply_to.display_name)}</strong>: ${escapeHtml(m.reply_to.content || "[anexo]")}</div>`
+    : "";
+  const reactions = m.reactions || [];
+  const reactionsHtml = reactions.length
+    ? `<div class="msg-reactions">
+        ${reactions
+          .map((r) => {
+            const mine = r.users && r.users.includes(state.user.id);
+            return `<button type="button" class="reaction-pill ${mine ? "mine" : ""}" data-react-msg="${m.id}" data-react-emoji="${escapeHtml(r.emoji)}">${escapeHtml(r.emoji)} ${r.count}</button>`;
+          })
+          .join("")}
+      </div>`
+    : "";
+  const actionsHtml = `
+    <div class="msg-actions">
+      <button type="button" data-reply-msg="${m.id}" title="Responder">${icons.reply}</button>
+      <button type="button" data-quick-react="${m.id}" title="Reagir">${icons.smile}</button>
+      ${!isDm ? `<button type="button" data-pin-msg="${m.id}" title="${m.is_pinned ? "Desafixar" : "Fixar"}">${icons.pin}</button>` : ""}
+      ${isMine ? `<button type="button" data-edit-msg="${m.id}" title="Editar">${icons.edit}</button>` : ""}
+      ${canDelete ? `<button type="button" data-del-msg="${m.id}" title="Apagar">${icons.trash}</button>` : ""}
+    </div>
+  `;
+  const editedTag = m.edited_at ? `<span class="msg-edited">(editado)</span>` : "";
+  const pinTag = m.is_pinned ? `<span class="msg-pin-tag icon-inline">${icons.pin} fixada</span>` : "";
+  const mentionedClass = isMentioningMe(m.content) ? "mentioned" : "";
+  const renderedContent = m.content ? formatMessageText(m.content) : "";
+  const urlMatch = m.content ? m.content.match(/https?:\/\/[^\s<>"']+/i) : null;
+  const linkEmbedHtml = urlMatch
+    ? `<div class="dc-link-embed" data-link-preview="${escapeHtml(urlMatch[0])}"></div>`
+    : "";
+
+  if (compact) {
+    return `
+      <div class="msg-group compact ${mentionedClass}" data-msg-id="${m.id}">
+        ${actionsHtml}
+        <div class="msg-content-wrap">
+          ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}${pinTag}</div>` : ""}
+          ${linkEmbedHtml}
+          ${attachmentHtml}
+          ${reactionsHtml}
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="msg-group ${mentionedClass}" data-msg-id="${m.id}">
+      ${actionsHtml}
+      <div class="msg-avatar" data-profile-uid="${authorId}" style="cursor:pointer;background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
+      <div class="msg-content-wrap">
+        ${replyHtml}
+        <div class="msg-header">
+          <span class="msg-author" data-profile-uid="${authorId}" style="cursor:pointer;${m.role_color ? `color:${escapeHtml(m.role_color)}` : ""}">${escapeHtml(m.display_name)}</span>
+          <span class="msg-time">${formatTime(m.created_at)}</span>
+          ${pinTag}
+        </div>
+        ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}</div>` : ""}
+        ${linkEmbedHtml}
+        ${attachmentHtml}
+        ${reactionsHtml}
+      </div>
+    </div>
+  `;
+}
+
+function bindMessageContainerEvents(box, isDm) {
+  box.querySelectorAll("[data-link-preview]:not([data-lp-bound])").forEach(async (el) => {
+    el.dataset.lpBound = "1";
+    const url = el.dataset.linkPreview;
+    if (!url) return;
+    if (!window._sherexLinkCache) window._sherexLinkCache = new Map();
+    let info = window._sherexLinkCache.get(url);
+    if (!info) {
+      try {
+        info = await api.getLinkPreview(url);
+        setBoundedCache(window._sherexLinkCache, url, info, 100);
+      } catch {
+        el.remove();
+        return;
+      }
+    }
+    if (!info || (!info.title && !info.description)) {
+      el.remove();
+      return;
+    }
+    el.innerHTML = `
+      ${info.site ? `<div class="dc-link-embed-site">${escapeHtml(info.site)}</div>` : ""}
+      <a class="dc-link-embed-title" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(info.title || url)}</a>
+      ${info.description ? `<div class="dc-link-embed-desc">${escapeHtml(info.description)}</div>` : ""}
+    `;
   });
 }
 
@@ -1806,8 +1942,6 @@ function renderChatMessages(scrollBottom = false) {
 
   for (const m of state.messages) {
     const authorId = m.author_id || m.sender_id;
-    const isMine = authorId === state.user.id;
-    const canDelete = isMine || (!isDm && isSrvOwner);
     const dObj = new Date(m.created_at);
     const msgTime = dObj.getTime();
     const dayKey = `${dObj.getFullYear()}-${dObj.getMonth()}-${dObj.getDate()}`;
@@ -1819,112 +1953,11 @@ function renderChatMessages(scrollBottom = false) {
     const compact = !m.reply_to && prevAuthor === authorId && msgTime - prevTime < 5 * 60 * 1000;
     prevAuthor = authorId;
     prevTime = msgTime;
-
-    const safeAttachment = safeUploadPath(m.attachment_url);
-    const isImg = safeAttachment && /\.(png|jpe?g|gif|webp)$/i.test(safeAttachment);
-    const attachmentHtml = safeAttachment
-      ? `<div class="msg-attachment">${
-          isImg
-            ? `<img src="${escapeHtml(safeAttachment)}" alt="${escapeHtml(m.attachment_name)}" />`
-            : `<a class="file-chip" href="${escapeHtml(safeAttachment)}" target="_blank" rel="noopener noreferrer">📎 ${escapeHtml(m.attachment_name || "Arquivo")}</a>`
-        }</div>`
-      : "";
-
-    const replyHtml = m.reply_to
-      ? `<div class="msg-reply-ref"><span class="icon-inline">${icons.reply}</span> <strong>${escapeHtml(m.reply_to.display_name)}</strong>: ${escapeHtml(m.reply_to.content || "[anexo]")}</div>`
-      : "";
-
-    const reactions = m.reactions || [];
-    const reactionsHtml = reactions.length
-      ? `<div class="msg-reactions">
-          ${reactions
-            .map((r) => {
-              const mine = r.users && r.users.includes(state.user.id);
-              return `<button type="button" class="reaction-pill ${mine ? "mine" : ""}" data-react-msg="${m.id}" data-react-emoji="${escapeHtml(r.emoji)}">${escapeHtml(r.emoji)} ${r.count}</button>`;
-            })
-            .join("")}
-        </div>`
-      : "";
-
-    const actionsHtml = `
-      <div class="msg-actions">
-        <button type="button" data-reply-msg="${m.id}" title="Responder">${icons.reply}</button>
-        <button type="button" data-quick-react="${m.id}" title="Reagir">${icons.smile}</button>
-        ${!isDm ? `<button type="button" data-pin-msg="${m.id}" title="${m.is_pinned ? "Desafixar" : "Fixar"}">${icons.pin}</button>` : ""}
-        ${isMine ? `<button type="button" data-edit-msg="${m.id}" title="Editar">${icons.edit}</button>` : ""}
-        ${canDelete ? `<button type="button" data-del-msg="${m.id}" title="Apagar">${icons.trash}</button>` : ""}
-      </div>
-    `;
-
-    const editedTag = m.edited_at ? `<span class="msg-edited">(editado)</span>` : "";
-    const pinTag = m.is_pinned ? `<span class="msg-pin-tag icon-inline">${icons.pin} fixada</span>` : "";
-    const mentionedClass = isMentioningMe(m.content) ? "mentioned" : "";
-    const renderedContent = m.content ? formatMessageText(m.content) : "";
-    const urlMatch = m.content ? m.content.match(/https?:\/\/[^\s<>"']+/i) : null;
-    const linkEmbedHtml = urlMatch
-      ? `<div class="dc-link-embed" data-link-preview="${escapeHtml(urlMatch[0])}"></div>`
-      : "";
-
-    if (compact) {
-      html += `
-        <div class="msg-group compact ${mentionedClass}" data-msg-id="${m.id}">
-          ${actionsHtml}
-          <div class="msg-content-wrap">
-            ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}${pinTag}</div>` : ""}
-            ${linkEmbedHtml}
-            ${attachmentHtml}
-            ${reactionsHtml}
-          </div>
-        </div>
-      `;
-    } else {
-      html += `
-        <div class="msg-group ${mentionedClass}" data-msg-id="${m.id}">
-          ${actionsHtml}
-          <div class="msg-avatar" data-profile-uid="${authorId}" style="cursor:pointer;background:${escapeHtml(m.avatar_color)}">${avatarInner(m)}</div>
-          <div class="msg-content-wrap">
-            ${replyHtml}
-            <div class="msg-header">
-              <span class="msg-author" data-profile-uid="${authorId}" style="cursor:pointer;${m.role_color ? `color:${escapeHtml(m.role_color)}` : ""}">${escapeHtml(m.display_name)}</span>
-              <span class="msg-time">${formatTime(m.created_at)}</span>
-              ${pinTag}
-            </div>
-            ${renderedContent ? `<div class="msg-text">${renderedContent}${editedTag}</div>` : ""}
-            ${linkEmbedHtml}
-            ${attachmentHtml}
-            ${reactionsHtml}
-          </div>
-        </div>
-      `;
-    }
+    html += buildMessageHtml(m, { isDm, isSrvOwner, compact });
   }
 
   box.innerHTML = html;
-
-  box.querySelectorAll("[data-link-preview]").forEach(async (el) => {
-    const url = el.dataset.linkPreview;
-    if (!url) return;
-    if (!window._sherexLinkCache) window._sherexLinkCache = new Map();
-    let info = window._sherexLinkCache.get(url);
-    if (!info) {
-      try {
-        info = await api.getLinkPreview(url);
-        window._sherexLinkCache.set(url, info);
-      } catch {
-        el.remove();
-        return;
-      }
-    }
-    if (!info || (!info.title && !info.description)) {
-      el.remove();
-      return;
-    }
-    el.innerHTML = `
-      ${info.site ? `<div class="dc-link-embed-site">${escapeHtml(info.site)}</div>` : ""}
-      <a class="dc-link-embed-title" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(info.title || url)}</a>
-      ${info.description ? `<div class="dc-link-embed-desc">${escapeHtml(info.description)}</div>` : ""}
-    `;
-  });
+  bindMessageContainerEvents(box, isDm);
 
   $("load-older-btn")?.addEventListener("click", async () => {
     const oldest = state.messages[0]?.created_at;

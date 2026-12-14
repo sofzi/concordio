@@ -34,6 +34,7 @@ class SlidingWindowRateLimiter:
 
     def __init__(self) -> None:
         self._hits: Dict[str, Deque[float]] = defaultdict(deque)
+        self._checks: int = 0
 
     def check(self, key: str, max_hits: int, window_seconds: int) -> None:
         now = time.monotonic()
@@ -47,6 +48,12 @@ class SlidingWindowRateLimiter:
                 detail="Muitas requisições em sequência. Aguarde alguns segundos.",
             )
         bucket.append(now)
+        self._checks += 1
+        if self._checks >= 500:
+            self._checks = 0
+            stale = [k for k, dq in self._hits.items() if not dq or dq[-1] < now - 300]
+            for k in stale:
+                self._hits.pop(k, None)
 
 
 rate_limiter = SlidingWindowRateLimiter()

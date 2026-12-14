@@ -883,7 +883,47 @@ async def list_servers(current_user: dict = Depends(get_current_user)) -> List[d
             """,
             (current_user["id"],),
         ).fetchall()
-        return [build_server_payload(conn, s) for s in servers]
+        if not servers:
+            return []
+        srv_ids = [s["id"] for s in servers]
+        ph = ",".join("?" for _ in srv_ids)
+        ch_rows = conn.execute(
+            f"SELECT * FROM channels WHERE server_id IN ({ph}) ORDER BY position ASC, created_at ASC",
+            srv_ids,
+        ).fetchall()
+        mem_rows = conn.execute(
+            f"""
+            SELECT sm.server_id, u.id, u.username, u.display_name, u.avatar_color, u.avatar_url,
+                   u.about_me, u.pronouns, u.banner_url, u.status, u.custom_status, u.created_at,
+                   sm.role, sm.role_name, sm.role_color
+            FROM server_members sm
+            JOIN users u ON u.id = sm.user_id
+            WHERE sm.server_id IN ({ph})
+            ORDER BY LOWER(u.display_name)
+            """,
+            srv_ids,
+        ).fetchall()
+
+        ch_by_srv: Dict[str, List[dict]] = {sid: [] for sid in srv_ids}
+        for c in ch_rows:
+            ch_by_srv[c["server_id"]].append(dict(c))
+        mem_by_srv: Dict[str, List[dict]] = {sid: [] for sid in srv_ids}
+        for m in mem_rows:
+            md = dict(m)
+            sid = md.pop("server_id")
+            mem_by_srv[sid].append(serialize_user(md))
+
+        out = []
+        for s in servers:
+            srv = dict(s)
+            ch_list = ch_by_srv.get(srv["id"], [])
+            srv["channels"] = ch_list
+            srv["members"] = mem_by_srv.get(srv["id"], [])
+            srv["voice_states"] = manager.get_voice_map(
+                c["id"] for c in ch_list if c["type"] == "voice"
+            )
+            out.append(srv)
+        return out
 
 
 @app.post("/api/servers")
@@ -1714,7 +1754,12 @@ async def delete_own_account(
     delete_upload_file(current_user.get("avatar_url", ""))
     delete_upload_file(current_user.get("banner_url", ""))
     with db_session() as conn:
+        member_srvs = conn.execute(
+            "SELECT server_id FROM server_members WHERE user_id = ?", (uid,)
+        ).fetchall()
         conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+    for row in member_srvs:
+        invalidate_server_members_cache(row["server_id"])
     invalidate_user_cache(uid)
     return {"ok": True}
 
@@ -2187,6 +2232,11 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                 continue
 
             if ev_type == "chat_send":
+                try:
+                    rate_limiter.check(f"msg:{user_id}", max_hits=30, window_seconds=15)
+                except HTTPException as exc:
+                    await websocket.send_json({"type": "chat_error", "detail": exc.detail})
+                    continue
                 content = str(data.get("content") or "").strip()[:4000]
                 if not content:
                     continue
@@ -2260,13 +2310,52 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                             {"type": "channel_message", "message": msg},
                         )
                     )
-                elif dm_uid and are_friends(user_id, dm_uid):
-                    def _save_dm():
+                elif dm_uid:
+                    def _check_dm_allowed():
                         with db_session() as conn:
-                            conn.execute(
-                                "INSERT INTO dm_messages (id, sender_id, receiver_id, content, attachment_url, attachment_name, reply_to_id, created_at) VALUES (?, ?, ?, ?, '', '', '', ?)",
-                                (msg_id, user_id, dm_uid, content, now),
-                            )
+                            fr = conn.execute(
+                                """
+                                SELECT 1 FROM friendships
+                                WHERE status = 'accepted'
+                                  AND ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))
+                                """,
+                                (user_id, dm_uid, dm_uid, user_id),
+                            ).fetchone()
+                            if not fr:
+                                return "Você só pode enviar DMs para amigos adicionados."
+                            tgt = conn.execute(
+                                "SELECT allow_dms FROM users WHERE id = ?", (dm_uid,)
+                            ).fetchone()
+                            if not tgt:
+                                return "Usuário não encontrado."
+                            if not dict(tgt).get("allow_dms", 1):
+                                return "Este usuário desativou mensagens diretas."
+                            blk = conn.execute(
+                                """
+                                SELECT 1 FROM user_blocks
+                                WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)
+                                """,
+                                (user_id, dm_uid, dm_uid, user_id),
+                            ).fetchone()
+                            if blk:
+                                return "Conversa bloqueada entre os usuários."
+                        return None
+
+                    dm_err = await asyncio.to_thread(_check_dm_allowed)
+                    if dm_err:
+                        await websocket.send_json({"type": "chat_error", "detail": dm_err})
+                        continue
+
+                    def _save_dm_safe():
+                        try:
+                            with db_session() as conn:
+                                conn.execute(
+                                    "INSERT INTO dm_messages (id, sender_id, receiver_id, content, attachment_url, attachment_name, reply_to_id, created_at) VALUES (?, ?, ?, ?, '', '', '', ?)",
+                                    (msg_id, user_id, dm_uid, content, now),
+                                )
+                        except Exception as exc:
+                            print(f"[sherex] Falha ao persistir DM {msg_id}: {exc}")
+
                     msg = {
                         "id": msg_id,
                         "sender_id": user_id,
@@ -2290,7 +2379,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                             [user_id, dm_uid], {"type": "dm_message", "message": msg}
                         )
                     )
-                    asyncio.create_task(asyncio.to_thread(_save_dm))
+                    asyncio.create_task(asyncio.to_thread(_save_dm_safe))
                 continue
 
             if ev_type == "typing":
