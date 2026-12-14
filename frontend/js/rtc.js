@@ -1,6 +1,7 @@
 /** WebRTC voice call & screen-sharing manager for Sherex. */
+import { api } from "./api.js";
 
-const ICE_SERVERS = [
+const DEFAULT_ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
 ];
@@ -24,6 +25,8 @@ export class RtcManager {
     this.localScreenStream = null;
     this.localCameraStream = null;
     this.screenQuality = "720p30";
+    this.iceServers = DEFAULT_ICE_SERVERS;
+    this._iceLoaded = false;
 
     this.muted = false;
     this.deafened = false;
@@ -57,6 +60,17 @@ export class RtcManager {
     this.muted = muted;
     this.deafened = deafened;
 
+    if (!this._iceLoaded) {
+      try {
+        const cfg = await api.getRtcConfig();
+        if (cfg && Array.isArray(cfg.iceServers) && cfg.iceServers.length > 0) {
+          this.iceServers = cfg.iceServers;
+          this._iceLoaded = true;
+        }
+      } catch {
+        // Keep default STUN servers
+      }
+    }
     if (!this.localAudioStream) {
       await this._acquireMic();
     }
@@ -370,7 +384,7 @@ export class RtcManager {
   _getOrCreatePeer(peerId) {
     if (this.peers.has(peerId)) return this.peers.get(peerId);
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     this.peers.set(peerId, pc);
 
     if (this.localAudioStream) {

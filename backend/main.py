@@ -1357,6 +1357,37 @@ async def update_member_role(
     return {"ok": True}
 
 
+# ---------- WebRTC ICE / TURN Config ----------
+
+
+@app.get("/api/rtc/config")
+async def get_rtc_config(current_user: dict = Depends(get_current_user)) -> dict:
+    """Return STUN and optional TURN servers configured via environment variables."""
+    ice_servers: List[dict] = [
+        {"urls": "stun:stun.l.google.com:19302"},
+        {"urls": "stun:stun1.l.google.com:19302"},
+    ]
+    custom_json = os.environ.get("ICE_SERVERS_JSON", "").strip()
+    if custom_json:
+        try:
+            parsed = json.loads(custom_json)
+            if isinstance(parsed, list):
+                ice_servers.extend(parsed)
+        except Exception:
+            pass
+    turn_url = os.environ.get("TURN_URL", "").strip()
+    if turn_url:
+        entry: dict = {"urls": [u.strip() for u in turn_url.split(",") if u.strip()]}
+        turn_user = os.environ.get("TURN_USERNAME", "").strip()
+        turn_cred = os.environ.get("TURN_CREDENTIAL", "").strip()
+        if turn_user:
+            entry["username"] = turn_user
+        if turn_cred:
+            entry["credential"] = turn_cred
+        ice_servers.append(entry)
+    return {"iceServers": ice_servers}
+
+
 # ---------- File Uploads ----------
 
 

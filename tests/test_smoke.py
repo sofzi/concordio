@@ -183,6 +183,11 @@ class SherexSmokeTest(unittest.TestCase):
         )
         self.assertEqual(role_upd.status_code, 200)
 
+        # Verify RTC / TURN config endpoint
+        rtc_cfg = self.client.get("/api/rtc/config", headers=h_alice)
+        self.assertEqual(rtc_cfg.status_code, 200)
+        self.assertTrue(len(rtc_cfg.json()["iceServers"]) >= 2)
+
         # 5. WebSocket voice join/leave (server voice & private DM call)
         voice_ch = next(c for c in srv["channels"] if c["type"] == "voice")
         dm_voice_id = f"dm:{':'.join(sorted([alice_id, bob_id]))}"

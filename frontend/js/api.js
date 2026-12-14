@@ -79,6 +79,7 @@ export const api = {
     apiRequest(`/api/servers/${serverId}/channels/${channelId}`, { method: "DELETE" }),
 
   getChannelMessages: (channelId) => apiRequest(`/api/channels/${channelId}/messages`),
+  getRtcConfig: () => apiRequest("/api/rtc/config"),
   getPinnedMessages: (channelId) => apiRequest(`/api/channels/${channelId}/pins`),
   togglePinMessage: (channelId, msgId) =>
     apiRequest(`/api/channels/${channelId}/messages/${msgId}/pin`, { method: "POST" }),
