@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import secrets
-from typing import Optional
+import time
+from typing import Dict, Optional, Tuple
 
 import bcrypt
 from fastapi import Depends, HTTPException, status
@@ -73,8 +74,22 @@ def decode_token(token: str) -> Optional[str]:
         return None
 
 
+_USER_CACHE: Dict[str, Tuple[float, dict]] = {}
+_USER_CACHE_TTL = 60.0
+
+
+def invalidate_user_cache(user_id: str) -> None:
+    """Evict a user from the short-lived auth cache after profile updates."""
+    _USER_CACHE.pop(user_id, None)
+
+
 def get_user_by_id(user_id: str) -> Optional[dict]:
-    """Fetch a public user dictionary by ID."""
+    """Fetch a public user dictionary by ID with a short-lived in-memory cache."""
+    now = time.monotonic()
+    cached = _USER_CACHE.get(user_id)
+    if cached and now - cached[0] < _USER_CACHE_TTL:
+        return dict(cached[1])
+
     with db_session() as conn:
         row = conn.execute(
             """
@@ -85,7 +100,11 @@ def get_user_by_id(user_id: str) -> Optional[dict]:
             """,
             (user_id,),
         ).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    user_dict = dict(row)
+    _USER_CACHE[user_id] = (now, user_dict)
+    return dict(user_dict)
 
 
 def get_current_user(

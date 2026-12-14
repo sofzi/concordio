@@ -19,6 +19,7 @@ const state = {
   activeChannelId: null,
   activeDmUserId: null,
   messages: [],
+  messageCache: new Map(),
   replyTo: null, // { id, display_name, content }
   unreadChannels: {},
   unreadDms: {},
@@ -248,24 +249,71 @@ function wsSend(payload) {
   }
 }
 
+let _wsHeartbeatTimer = null;
+
 function connectWebSocket() {
   const token = getToken();
   if (!token) return;
-  if (state.ws) state.ws.close();
+  if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
   state.ws = ws;
 
+  ws.onopen = () => {
+    if (_wsHeartbeatTimer) clearInterval(_wsHeartbeatTimer);
+    _wsHeartbeatTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "ping" }));
+      }
+    }, 20000);
+  };
+
   ws.onmessage = async (ev) => {
     const data = JSON.parse(ev.data);
+    if (data.type === "pong") return;
     await handleWsEvent(data);
   };
 
   ws.onclose = () => {
+    if (_wsHeartbeatTimer) {
+      clearInterval(_wsHeartbeatTimer);
+      _wsHeartbeatTimer = null;
+    }
+    if (state.ws === ws) state.ws = null;
     if (getToken() && state.user) {
-      setTimeout(connectWebSocket, 2500);
+      setTimeout(connectWebSocket, 1500);
     }
   };
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && getToken() && state.user) {
+    connectWebSocket();
+  }
+});
+
+window.addEventListener("online", () => {
+  if (getToken() && state.user) connectWebSocket();
+});
+
+function upsertIncomingMessage(msg) {
+  if (state.messages.some((m) => m.id === msg.id)) return;
+  const senderId = msg.author_id || msg.sender_id;
+  const tempIdx = state.messages.findIndex(
+    (m) =>
+      String(m.id).startsWith("temp-") &&
+      (m.author_id || m.sender_id) === senderId &&
+      m.content === msg.content
+  );
+  if (tempIdx !== -1) {
+    state.messages[tempIdx] = msg;
+    renderChatMessages(false);
+  } else {
+    state.messages.push(msg);
+    renderChatMessages(true);
+  }
 }
 
 async function handleWsEvent(data) {
@@ -308,11 +356,13 @@ async function handleWsEvent(data) {
 
     case "channel_message": {
       const msg = data.message;
+      const cacheKey = `ch:${msg.channel_id}`;
+      if (state.messageCache.has(cacheKey)) {
+        const cached = state.messageCache.get(cacheKey);
+        if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
+      }
       if (state.viewMode === "server" && state.activeChannelId === msg.channel_id) {
-        if (!state.messages.some((m) => m.id === msg.id)) {
-          state.messages.push(msg);
-          renderChatMessages(true);
-        }
+        upsertIncomingMessage(msg);
       } else if (msg.author_id !== state.user.id) {
         state.unreadChannels[msg.channel_id] = (state.unreadChannels[msg.channel_id] || 0) + 1;
         if (state.soundsEnabled) sounds.message();
@@ -358,14 +408,16 @@ async function handleWsEvent(data) {
     case "dm_message": {
       const msg = data.message;
       const peerId = msg.sender_id === state.user.id ? msg.receiver_id : msg.sender_id;
+      const cacheKey = `dm:${peerId}`;
+      if (state.messageCache.has(cacheKey)) {
+        const cached = state.messageCache.get(cacheKey);
+        if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
+      }
       if (state.viewMode === "home" && state.activeDmUserId === peerId) {
-        if (!state.messages.some((m) => m.id === msg.id)) {
-          state.messages.push(msg);
-          renderChatMessages(true);
-        }
+        upsertIncomingMessage(msg);
       } else if (msg.sender_id !== state.user.id) {
         state.unreadDms[peerId] = (state.unreadDms[peerId] || 0) + 1;
-        sounds.message();
+        if (state.soundsEnabled) sounds.message();
         showToast(`Nova mensagem de ${msg.display_name}`);
         renderSidebar();
       }
@@ -765,12 +817,20 @@ async function selectTextChannel(channelId) {
   state.activeChannelId = channelId;
   state.replyTo = null;
   delete state.unreadChannels[channelId];
-  state.messages = await api.getChannelMessages(channelId);
+  const cacheKey = `ch:${channelId}`;
+  state.messages = state.messageCache.get(cacheKey) || [];
   saveNavState();
   closeMobileDrawers();
   renderSidebar();
   renderMainHeader();
   renderMainBody();
+
+  const fresh = await api.getChannelMessages(channelId);
+  state.messageCache.set(cacheKey, fresh);
+  if (state.viewMode === "server" && state.activeChannelId === channelId) {
+    state.messages = fresh;
+    renderChatMessages(true);
+  }
 }
 
 async function openDm(friendId) {
@@ -778,10 +838,18 @@ async function openDm(friendId) {
   state.activeDmUserId = friendId;
   state.replyTo = null;
   delete state.unreadDms[friendId];
-  state.messages = await api.getDmMessages(friendId);
+  const cacheKey = `dm:${friendId}`;
+  state.messages = state.messageCache.get(cacheKey) || [];
   saveNavState();
   closeMobileDrawers();
   renderAll();
+
+  const fresh = await api.getDmMessages(friendId);
+  state.messageCache.set(cacheKey, fresh);
+  if (state.viewMode === "home" && state.activeDmUserId === friendId) {
+    state.messages = fresh;
+    renderChatMessages(true);
+  }
 }
 
 function renderUserPanel() {
@@ -1132,17 +1200,55 @@ function renderChatView(container) {
     e.preventDefault();
     const content = input.value.trim();
     if (!content) return;
-    const reply_to_id = state.replyTo ? state.replyTo.id : "";
+    const replyToObj = state.replyTo;
+    const reply_to_id = replyToObj ? replyToObj.id : "";
     input.value = "";
     state.replyTo = null;
     renderReplyBanner();
+
+    // Optimistic instant render (0ms)
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const optimisticMsg = {
+      id: tempId,
+      channel_id: isDm ? null : state.activeChannelId,
+      author_id: state.user.id,
+      sender_id: state.user.id,
+      content,
+      attachment_url: "",
+      attachment_name: "",
+      reply_to_id,
+      reply_to: replyToObj || null,
+      reactions: [],
+      is_pinned: 0,
+      edited_at: "",
+      created_at: new Date().toISOString(),
+      username: state.user.username,
+      display_name: state.user.display_name,
+      avatar_color: state.user.avatar_color,
+      avatar_url: state.user.avatar_url || "",
+    };
+    state.messages.push(optimisticMsg);
+    renderChatMessages(true);
+
     try {
-      if (isDm) {
-        await api.sendDmMessage(state.activeDmUserId, { content, reply_to_id });
+      const saved = isDm
+        ? await api.sendDmMessage(state.activeDmUserId, { content, reply_to_id })
+        : await api.sendChannelMessage(state.activeChannelId, { content, reply_to_id });
+
+      const idx = state.messages.findIndex((m) => m.id === tempId);
+      if (state.messages.some((m) => m.id === saved.id)) {
+        if (idx !== -1) state.messages.splice(idx, 1);
+      } else if (idx !== -1) {
+        state.messages[idx] = saved;
       } else {
-        await api.sendChannelMessage(state.activeChannelId, { content, reply_to_id });
+        state.messages.push(saved);
       }
+      const cacheKey = isDm ? `dm:${state.activeDmUserId}` : `ch:${state.activeChannelId}`;
+      state.messageCache.set(cacheKey, state.messages);
+      renderChatMessages(false);
     } catch (err) {
+      state.messages = state.messages.filter((m) => m.id !== tempId);
+      renderChatMessages(false);
       showToast(err.message, "error");
     }
   });

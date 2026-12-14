@@ -1,13 +1,17 @@
-"""SQLite and PostgreSQL (Neon) database helpers for Sherex."""
+"""SQLite and PostgreSQL (Neon) database helpers with connection pooling for Sherex."""
 
 from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Iterator, Sequence
+import threading
+from typing import Any, Iterator, Optional, Sequence
 
 DB_PATH = Path(__file__).resolve().parent.parent / "sherex.db"
+
+_pg_pool: Optional[Any] = None
+_pool_lock = threading.Lock()
 
 
 def get_database_url() -> str:
@@ -16,6 +20,27 @@ def get_database_url() -> str:
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
     return url
+
+
+def _get_pg_pool() -> Any:
+    """Lazily create a thread-safe PostgreSQL connection pool for Neon."""
+    global _pg_pool
+    if _pg_pool is not None:
+        return _pg_pool
+    with _pool_lock:
+        if _pg_pool is None:
+            from psycopg.rows import dict_row
+            from psycopg_pool import ConnectionPool
+
+            _pg_pool = ConnectionPool(
+                conninfo=get_database_url(),
+                min_size=1,
+                max_size=8,
+                open=True,
+                check=ConnectionPool.check_connection,
+                kwargs={"row_factory": dict_row, "prepare_threshold": 0},
+            )
+    return _pg_pool
 
 
 def _adapt_sql_for_postgres(sql: str) -> str:
@@ -65,15 +90,7 @@ class _PgConnectionWrapper:
 
 
 def get_connection() -> Any:
-    """Create a configured PostgreSQL (if DATABASE_URL is set) or SQLite connection."""
-    db_url = get_database_url()
-    if db_url:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        conn = psycopg.connect(db_url, row_factory=dict_row)
-        return _PgConnectionWrapper(conn)
-
+    """Create a direct SQLite connection (used when DATABASE_URL is not set)."""
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -83,7 +100,19 @@ def get_connection() -> Any:
 
 @contextmanager
 def db_session() -> Iterator[Any]:
-    """Context manager that commits on success and rolls back on error."""
+    """Context manager using pooled PostgreSQL connections or SQLite locally."""
+    if get_database_url():
+        pool = _get_pg_pool()
+        with pool.connection() as raw_conn:
+            wrapped = _PgConnectionWrapper(raw_conn)
+            try:
+                yield wrapped
+                raw_conn.commit()
+            except Exception:
+                raw_conn.rollback()
+                raise
+        return
+
     conn = get_connection()
     try:
         yield conn
@@ -183,7 +212,6 @@ def init_db() -> None:
                 attachment_url TEXT DEFAULT '',
                 attachment_name TEXT DEFAULT '',
                 reply_to_id TEXT DEFAULT '',
-                is_pinned INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 edited_at TEXT DEFAULT '',
                 FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -202,7 +230,6 @@ def init_db() -> None:
             );
             """
         )
-
         conn.commit()
 
         # Safe additive migrations for existing databases (SQLite & PostgreSQL)

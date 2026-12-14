@@ -1,13 +1,15 @@
 """FastAPI application, REST endpoints, and WebSocket hub for Sherex."""
 
+import asyncio
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import secrets
 import time
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Tuple
 import urllib.parse
 import urllib.request
 import uuid
@@ -24,6 +26,7 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -33,6 +36,7 @@ from backend.auth import (
     get_current_user,
     get_user_by_id,
     hash_password,
+    invalidate_user_cache,
     verify_password,
 )
 from backend.db import db_session, init_db
@@ -84,6 +88,7 @@ app = FastAPI(
     openapi_url=None if _IS_PROD else "/openapi.json",
 )
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 
 def utc_now() -> str:
@@ -252,13 +257,26 @@ def attach_message_extras(conn, messages: List[dict], table_name: str) -> List[d
     return messages
 
 
+_SERVER_MEMBERS_CACHE: Dict[str, Tuple[float, List[str]]] = {}
+
+
+def invalidate_server_members_cache(server_id: str) -> None:
+    _SERVER_MEMBERS_CACHE.pop(server_id, None)
+
+
 def get_server_member_ids(server_id: str) -> List[str]:
+    now = time.monotonic()
+    cached = _SERVER_MEMBERS_CACHE.get(server_id)
+    if cached and now - cached[0] < 30.0:
+        return cached[1]
     with db_session() as conn:
         rows = conn.execute(
             "SELECT user_id FROM server_members WHERE server_id = ?",
             (server_id,),
         ).fetchall()
-    return [r["user_id"] for r in rows]
+    ids = [r["user_id"] for r in rows]
+    _SERVER_MEMBERS_CACHE[server_id] = (now, ids)
+    return ids
 
 
 def get_related_user_ids(user_id: str) -> Set[str]:
@@ -441,6 +459,7 @@ async def update_me(
         values = list(updates.values()) + [current_user["id"]]
         with db_session() as conn:
             conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", values)
+        invalidate_user_cache(current_user["id"])
         if new_avatar is not None and old_avatar and old_avatar != new_avatar:
             delete_upload_file(old_avatar)
 
@@ -665,10 +684,13 @@ async def send_dm_message(
             "avatar_url": current_user.get("avatar_url", ""),
         }
         attach_message_extras(conn, [msg], "dm_messages")
-        prune_dm_messages(conn, current_user["id"], friend_id)
+        if random.randint(1, 25) == 1:
+            prune_dm_messages(conn, current_user["id"], friend_id)
 
-    await manager.broadcast_to_users(
-        [current_user["id"], friend_id], {"type": "dm_message", "message": msg}
+    asyncio.create_task(
+        manager.broadcast_to_users(
+            [current_user["id"], friend_id], {"type": "dm_message", "message": msg}
+        )
     )
     return msg
 
@@ -834,6 +856,7 @@ async def join_server(
         )
         full_server = build_server_payload(conn, srv)
 
+    invalidate_server_members_cache(srv["id"])
     member_ids = get_server_member_ids(srv["id"])
     await manager.broadcast_to_users(
         member_ids, {"type": "server_updated", "server_id": srv["id"]}
@@ -1030,11 +1053,14 @@ async def send_channel_message(
             "role_color": member["role_color"] if member else "",
         }
         attach_message_extras(conn, [msg], "messages")
-        prune_channel_messages(conn, channel_id)
+        if random.randint(1, 25) == 1:
+            prune_channel_messages(conn, channel_id)
 
     member_ids = get_server_member_ids(ch["server_id"])
-    await manager.broadcast_to_users(
-        member_ids, {"type": "channel_message", "message": msg}
+    asyncio.create_task(
+        manager.broadcast_to_users(
+            member_ids, {"type": "channel_message", "message": msg}
+        )
     )
     return msg
 
@@ -1471,6 +1497,9 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
             except HTTPException:
                 continue
             ev_type = data.get("type")
+            if ev_type == "ping":
+                await websocket.send_json({"type": "pong"})
+                continue
 
             if ev_type == "typing":
                 channel_id = data.get("channel_id")
