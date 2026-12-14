@@ -341,20 +341,23 @@ async function handleWsEvent(data) {
     case "channel_message": {
       const msg = data.message;
       const cacheKey = `ch:${msg.channel_id}`;
-      if (state.messageCache.has(cacheKey)) {
-        const cached = state.messageCache.get(cacheKey);
-        if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
-        setBoundedCache(state.messageCache, cacheKey, cached, 30);
-      }
       if (state.viewMode === "server" && state.activeChannelId === msg.channel_id) {
         upsertIncomingMessage(msg);
-      } else if (msg.author_id !== state.user.id) {
-        state.unreadChannels[msg.channel_id] = (state.unreadChannels[msg.channel_id] || 0) + 1;
-        if (state.soundsEnabled) sounds.message();
-        if (isMentioningMe(msg.content)) {
-          showToast(`${msg.display_name} mencionou você!`, "info");
+        setBoundedCache(state.messageCache, cacheKey, state.messages, 30);
+      } else {
+        if (state.messageCache.has(cacheKey)) {
+          const cached = state.messageCache.get(cacheKey);
+          if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
+          setBoundedCache(state.messageCache, cacheKey, cached, 30);
         }
-        renderSidebar();
+        if (msg.author_id !== state.user.id) {
+          state.unreadChannels[msg.channel_id] = (state.unreadChannels[msg.channel_id] || 0) + 1;
+          if (state.soundsEnabled) sounds.message();
+          if (isMentioningMe(msg.content)) {
+            showToast(`${msg.display_name} mencionou você!`, "info");
+          }
+          renderSidebar();
+        }
       }
       break;
     }
@@ -394,18 +397,21 @@ async function handleWsEvent(data) {
       const msg = data.message;
       const peerId = msg.sender_id === state.user.id ? msg.receiver_id : msg.sender_id;
       const cacheKey = `dm:${peerId}`;
-      if (state.messageCache.has(cacheKey)) {
-        const cached = state.messageCache.get(cacheKey);
-        if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
-        setBoundedCache(state.messageCache, cacheKey, cached, 30);
-      }
       if (state.viewMode === "home" && state.activeDmUserId === peerId) {
         upsertIncomingMessage(msg);
-      } else if (msg.sender_id !== state.user.id) {
-        state.unreadDms[peerId] = (state.unreadDms[peerId] || 0) + 1;
-        if (state.soundsEnabled) sounds.message();
-        showToast(`Nova mensagem de ${msg.display_name}`);
-        renderSidebar();
+        setBoundedCache(state.messageCache, cacheKey, state.messages, 30);
+      } else {
+        if (state.messageCache.has(cacheKey)) {
+          const cached = state.messageCache.get(cacheKey);
+          if (!cached.some((m) => m.id === msg.id)) cached.push(msg);
+          setBoundedCache(state.messageCache, cacheKey, cached, 30);
+        }
+        if (msg.sender_id !== state.user.id) {
+          state.unreadDms[peerId] = (state.unreadDms[peerId] || 0) + 1;
+          if (state.soundsEnabled) sounds.message();
+          showToast(`Nova mensagem de ${msg.display_name}`);
+          renderSidebar();
+        }
       }
       break;
     }
