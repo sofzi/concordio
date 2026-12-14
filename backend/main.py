@@ -1020,6 +1020,8 @@ async def create_channel(
         ).fetchone()
         if not member:
             raise HTTPException(status_code=403, detail="Você não pertence a este servidor.")
+        if member["role"] not in ("owner", "admin"):
+            raise HTTPException(status_code=403, detail="Apenas o dono ou administradores podem criar canais.")
         max_pos = conn.execute(
             "SELECT COALESCE(MAX(position), -1) AS mp FROM channels WHERE server_id = ?",
             (server_id,),
@@ -1112,31 +1114,17 @@ async def get_channel_messages(
 ) -> List[dict]:
     with db_session() as conn:
         ch = conn.execute(
-            "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+            "SELECT server_id FROM channels WHERE id = ?",
             (channel_id,),
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         member = conn.execute(
-            "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
             (ch["server_id"], current_user["id"]),
         ).fetchone()
         if not member:
             raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
-        slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
-        if slow_sec > 0 and ch["owner_id"] != current_user["id"]:
-            last_msg = conn.execute(
-                "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
-                (channel_id, current_user["id"]),
-            ).fetchone()
-            if last_msg:
-                try:
-                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
-                    if elapsed < slow_sec:
-                        wait_left = max(1, int(slow_sec - elapsed + 0.99))
-                        raise HTTPException(status_code=429, detail=f"Modo lento ativo: aguarde {wait_left}s.")
-                except ValueError:
-                    pass
 
         if before:
             rows = conn.execute(
@@ -1383,31 +1371,17 @@ async def get_pinned_messages(
 ) -> List[dict]:
     with db_session() as conn:
         ch = conn.execute(
-            "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+            "SELECT server_id FROM channels WHERE id = ?",
             (channel_id,),
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         member = conn.execute(
-            "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
+            "SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?",
             (ch["server_id"], current_user["id"]),
         ).fetchone()
         if not member:
             raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
-        slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
-        if slow_sec > 0 and ch["owner_id"] != current_user["id"]:
-            last_msg = conn.execute(
-                "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
-                (channel_id, current_user["id"]),
-            ).fetchone()
-            if last_msg:
-                try:
-                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
-                    if elapsed < slow_sec:
-                        wait_left = max(1, int(slow_sec - elapsed + 0.99))
-                        raise HTTPException(status_code=429, detail=f"Modo lento ativo: aguarde {wait_left}s.")
-                except ValueError:
-                    pass
         rows = conn.execute(
             """
             SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
@@ -1429,31 +1403,17 @@ async def toggle_pin_message(
 ) -> dict:
     with db_session() as conn:
         ch = conn.execute(
-            "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+            "SELECT server_id FROM channels WHERE id = ?",
             (channel_id,),
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
         member = conn.execute(
-            "SELECT role_name, role_color FROM server_members WHERE server_id = ? AND user_id = ?",
+            "SELECT role FROM server_members WHERE server_id = ? AND user_id = ?",
             (ch["server_id"], current_user["id"]),
         ).fetchone()
-        if not member:
-            raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
-        slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
-        if slow_sec > 0 and ch["owner_id"] != current_user["id"]:
-            last_msg = conn.execute(
-                "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
-                (channel_id, current_user["id"]),
-            ).fetchone()
-            if last_msg:
-                try:
-                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
-                    if elapsed < slow_sec:
-                        wait_left = max(1, int(slow_sec - elapsed + 0.99))
-                        raise HTTPException(status_code=429, detail=f"Modo lento ativo: aguarde {wait_left}s.")
-                except ValueError:
-                    pass
+        if not member or member["role"] not in ("owner", "admin"):
+            raise HTTPException(status_code=403, detail="Apenas o dono ou administradores podem fixar mensagens.")
         msg = conn.execute(
             "SELECT COALESCE(is_pinned, 0) AS pinned FROM messages WHERE id = ? AND channel_id = ?",
             (message_id, channel_id),
