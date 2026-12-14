@@ -53,6 +53,14 @@ export const api = {
   addFriend: (username) => apiRequest("/api/friends/request", { method: "POST", body: JSON.stringify({ username }) }),
   acceptFriend: (id) => apiRequest(`/api/friends/${id}/accept`, { method: "POST" }),
   removeFriend: (id) => apiRequest(`/api/friends/${id}`, { method: "DELETE" }),
+  updateSecurity: (body) =>
+    apiRequest("/api/auth/security", { method: "POST", body: JSON.stringify(body) }),
+  deleteAccount: (password) =>
+    apiRequest("/api/auth/delete", { method: "POST", body: JSON.stringify({ password }) }),
+  getUserProfile: (userId) => apiRequest(`/api/users/${userId}/profile`),
+  getBlocks: () => apiRequest("/api/blocks"),
+  blockUser: (userId) => apiRequest(`/api/users/${userId}/block`, { method: "POST" }),
+  unblockUser: (userId) => apiRequest(`/api/users/${userId}/block`, { method: "DELETE" }),
 
   getDmMessages: (friendId, before = "") =>
     apiRequest(`/api/dms/${friendId}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
@@ -77,12 +85,24 @@ export const api = {
     apiRequest(`/api/servers/${serverId}/members/${memberId}`, { method: "DELETE" }),
   transferOwnership: (serverId, new_owner_id) =>
     apiRequest(`/api/servers/${serverId}/transfer`, { method: "POST", body: JSON.stringify({ new_owner_id }) }),
+  deleteServer: (serverId) =>
+    apiRequest(`/api/servers/${serverId}`, { method: "DELETE" }),
+  regenerateInvite: (serverId) =>
+    apiRequest(`/api/servers/${serverId}/invite/regenerate`, { method: "POST" }),
+  getServerBans: (serverId) => apiRequest(`/api/servers/${serverId}/bans`),
+  banMember: (serverId, memberId, reason = "") =>
+    apiRequest(`/api/servers/${serverId}/bans/${memberId}`, { method: "POST", body: JSON.stringify({ reason }) }),
+  unbanMember: (serverId, userId) =>
+    apiRequest(`/api/servers/${serverId}/bans/${userId}`, { method: "DELETE" }),
   joinServer: (invite_code) =>
     apiRequest("/api/servers/join", { method: "POST", body: JSON.stringify({ invite_code }) }),
   createChannel: (serverId, name, type) =>
     apiRequest(`/api/servers/${serverId}/channels`, { method: "POST", body: JSON.stringify({ name, type }) }),
-  updateChannel: (serverId, channelId, name) =>
-    apiRequest(`/api/servers/${serverId}/channels/${channelId}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  updateChannel: (serverId, channelId, payload) =>
+    apiRequest(`/api/servers/${serverId}/channels/${channelId}`, {
+      method: "PATCH",
+      body: JSON.stringify(typeof payload === "string" ? { name: payload } : payload),
+    }),
   deleteChannel: (serverId, channelId) =>
     apiRequest(`/api/servers/${serverId}/channels/${channelId}`, { method: "DELETE" }),
 
@@ -102,6 +122,8 @@ export const api = {
     apiRequest(`/api/channels/${channelId}/messages/${msgId}`, { method: "DELETE" }),
   toggleReaction: (msgId, emoji) =>
     apiRequest(`/api/messages/${msgId}/reactions`, { method: "POST", body: JSON.stringify({ emoji }) }),
+  getMentions: () => apiRequest("/api/mentions"),
+  getLinkPreview: (url) => apiRequest(`/api/link-preview?url=${encodeURIComponent(url)}`),
 
   uploadFile: (file) => {
     const fd = new FormData();

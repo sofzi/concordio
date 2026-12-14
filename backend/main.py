@@ -41,6 +41,8 @@ from backend.auth import (
 )
 from backend.db import db_session, init_db
 from backend.schemas import (
+    AccountDeleteRequest,
+    AccountSecurityRequest,
     ChannelCreateRequest,
     ChannelUpdateRequest,
     FriendRequestCreate,
@@ -51,6 +53,7 @@ from backend.schemas import (
     ProfileUpdateRequest,
     ReactionToggleRequest,
     RegisterRequest,
+    ServerBanRequest,
     ServerCreateRequest,
     ServerJoinRequest,
     ServerUpdateRequest,
@@ -449,11 +452,25 @@ async def update_me(
             payload.avatar_color, default=current_user["avatar_color"]
         )
     old_avatar = current_user.get("avatar_url", "")
+    old_banner = current_user.get("banner_url", "")
     if payload.avatar_url is not None:
         new_avatar = validate_attachment_url(payload.avatar_url)
         updates["avatar_url"] = new_avatar
     else:
         new_avatar = None
+    if payload.about_me is not None:
+        updates["about_me"] = payload.about_me.strip()
+    if payload.pronouns is not None:
+        updates["pronouns"] = payload.pronouns.strip()
+    if payload.banner_url is not None:
+        new_banner = validate_attachment_url(payload.banner_url)
+        updates["banner_url"] = new_banner
+    else:
+        new_banner = None
+    if payload.allow_friend_requests is not None:
+        updates["allow_friend_requests"] = 1 if payload.allow_friend_requests else 0
+    if payload.allow_dms is not None:
+        updates["allow_dms"] = 1 if payload.allow_dms else 0
 
     if updates:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
@@ -463,6 +480,8 @@ async def update_me(
         invalidate_user_cache(current_user["id"])
         if new_avatar is not None and old_avatar and old_avatar != new_avatar:
             delete_upload_file(old_avatar)
+        if new_banner is not None and old_banner and old_banner != new_banner:
+            delete_upload_file(old_banner)
 
     updated = serialize_user(get_user_by_id(current_user["id"]))
     peers = get_related_user_ids(current_user["id"])
@@ -484,7 +503,7 @@ async def list_friends(current_user: dict = Depends(get_current_user)) -> dict:
             """
             SELECT f.id AS friendship_id, f.user_id, f.friend_id, f.status AS rel_status,
                    u.id, u.username, u.display_name, u.avatar_color, u.avatar_url,
-                   u.status, u.custom_status, u.created_at
+                   u.about_me, u.pronouns, u.banner_url, u.status, u.custom_status, u.created_at
             FROM friendships f
             JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END
             WHERE f.user_id = ? OR f.friend_id = ?
@@ -524,6 +543,17 @@ async def send_friend_request(
             raise HTTPException(
                 status_code=400, detail="Você não pode adicionar a si mesmo."
             )
+        blocked = conn.execute(
+            """
+            SELECT 1 FROM user_blocks
+            WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)
+            """,
+            (uid, target["id"], target["id"], uid),
+        ).fetchone()
+        if blocked:
+            raise HTTPException(status_code=403, detail="Não é possível enviar pedido para este usuário.")
+        if not dict(target).get("allow_friend_requests", 1):
+            raise HTTPException(status_code=403, detail="Este usuário desativou pedidos de amizade.")
 
         existing = conn.execute(
             """
@@ -694,10 +724,21 @@ async def send_dm_message(
     now = utc_now()
     with db_session() as conn:
         target = conn.execute(
-            "SELECT id FROM users WHERE id = ?", (friend_id,)
+            "SELECT id, allow_dms FROM users WHERE id = ?", (friend_id,)
         ).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+        blocked = conn.execute(
+            """
+            SELECT 1 FROM user_blocks
+            WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)
+            """,
+            (current_user["id"], friend_id, friend_id, current_user["id"]),
+        ).fetchone()
+        if blocked:
+            raise HTTPException(status_code=403, detail="Conversa bloqueada entre os usuários.")
+        if not dict(target).get("allow_dms", 1):
+            raise HTTPException(status_code=403, detail="Este usuário desativou mensagens diretas.")
         conn.execute(
             """
             INSERT INTO dm_messages (
@@ -809,7 +850,7 @@ def build_server_payload(conn, server_row) -> dict:
     members = conn.execute(
         """
         SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_url,
-               u.status, u.custom_status, u.created_at,
+               u.about_me, u.pronouns, u.banner_url, u.status, u.custom_status, u.created_at,
                sm.role, sm.role_name, sm.role_color
         FROM server_members sm
         JOIN users u ON u.id = sm.user_id
@@ -895,6 +936,12 @@ async def join_server(
         ).fetchone()
         if not srv:
             raise HTTPException(status_code=404, detail="Código de convite inválido.")
+        banned = conn.execute(
+            "SELECT 1 FROM server_bans WHERE server_id = ? AND user_id = ?",
+            (srv["id"], current_user["id"]),
+        ).fetchone()
+        if banned:
+            raise HTTPException(status_code=403, detail="Você foi banido deste servidor.")
         conn.execute(
             """
             INSERT OR IGNORE INTO server_members (server_id, user_id, role, joined_at)
@@ -969,10 +1016,21 @@ async def update_channel(
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
-        new_name = payload.name.strip()
-        if ch["type"] == "text":
-            new_name = new_name.lower().replace(" ", "-")
-        conn.execute("UPDATE channels SET name = ? WHERE id = ?", (new_name, channel_id))
+        new_name = ch["name"]
+        if payload.name is not None and payload.name.strip():
+            new_name = payload.name.strip()
+            if ch["type"] == "text":
+                new_name = new_name.lower().replace(" ", "-")
+        new_topic = ch["topic"] if payload.topic is None else payload.topic.strip()
+        new_slow = (
+            ch["slowmode_seconds"]
+            if payload.slowmode_seconds is None
+            else int(payload.slowmode_seconds)
+        )
+        conn.execute(
+            "UPDATE channels SET name = ?, topic = ?, slowmode_seconds = ? WHERE id = ?",
+            (new_name, new_topic, new_slow, channel_id),
+        )
         updated = dict(conn.execute("SELECT * FROM channels WHERE id = ?", (channel_id,)).fetchone())
 
     member_ids = get_server_member_ids(server_id)
@@ -1010,7 +1068,8 @@ async def get_channel_messages(
 ) -> List[dict]:
     with db_session() as conn:
         ch = conn.execute(
-            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+            "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+            (channel_id,),
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
@@ -1020,6 +1079,20 @@ async def get_channel_messages(
         ).fetchone()
         if not member:
             raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+        slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
+        if slow_sec > 0 and ch["owner_id"] != current_user["id"]:
+            last_msg = conn.execute(
+                "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
+                (channel_id, current_user["id"]),
+            ).fetchone()
+            if last_msg:
+                try:
+                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
+                    if elapsed < slow_sec:
+                        wait_left = max(1, int(slow_sec - elapsed + 0.99))
+                        raise HTTPException(status_code=429, detail=f"Modo lento ativo: aguarde {wait_left}s.")
+                except ValueError:
+                    pass
 
         if before:
             rows = conn.execute(
@@ -1103,7 +1176,8 @@ async def send_channel_message(
 
     with db_session() as conn:
         ch = conn.execute(
-            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+            "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+            (channel_id,),
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
@@ -1113,6 +1187,20 @@ async def send_channel_message(
         ).fetchone()
         if not member:
             raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+        slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
+        if slow_sec > 0 and ch["owner_id"] != current_user["id"]:
+            last_msg = conn.execute(
+                "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
+                (channel_id, current_user["id"]),
+            ).fetchone()
+            if last_msg:
+                try:
+                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
+                    if elapsed < slow_sec:
+                        wait_left = max(1, int(slow_sec - elapsed + 0.99))
+                        raise HTTPException(status_code=429, detail=f"Modo lento ativo: aguarde {wait_left}s.")
+                except ValueError:
+                    pass
 
         msg_id = str(uuid.uuid4())
         now = utc_now()
@@ -1247,7 +1335,8 @@ async def get_pinned_messages(
 ) -> List[dict]:
     with db_session() as conn:
         ch = conn.execute(
-            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+            "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+            (channel_id,),
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
@@ -1257,6 +1346,20 @@ async def get_pinned_messages(
         ).fetchone()
         if not member:
             raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+        slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
+        if slow_sec > 0 and ch["owner_id"] != current_user["id"]:
+            last_msg = conn.execute(
+                "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
+                (channel_id, current_user["id"]),
+            ).fetchone()
+            if last_msg:
+                try:
+                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
+                    if elapsed < slow_sec:
+                        wait_left = max(1, int(slow_sec - elapsed + 0.99))
+                        raise HTTPException(status_code=429, detail=f"Modo lento ativo: aguarde {wait_left}s.")
+                except ValueError:
+                    pass
         rows = conn.execute(
             """
             SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
@@ -1278,7 +1381,8 @@ async def toggle_pin_message(
 ) -> dict:
     with db_session() as conn:
         ch = conn.execute(
-            "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
+            "SELECT c.server_id, c.slowmode_seconds, s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+            (channel_id,),
         ).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Canal não encontrado.")
@@ -1288,6 +1392,20 @@ async def toggle_pin_message(
         ).fetchone()
         if not member:
             raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
+        slow_sec = int(dict(ch).get("slowmode_seconds") or 0)
+        if slow_sec > 0 and ch["owner_id"] != current_user["id"]:
+            last_msg = conn.execute(
+                "SELECT created_at FROM messages WHERE channel_id = ? AND author_id = ? ORDER BY created_at DESC LIMIT 1",
+                (channel_id, current_user["id"]),
+            ).fetchone()
+            if last_msg:
+                try:
+                    elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last_msg["created_at"])).total_seconds()
+                    if elapsed < slow_sec:
+                        wait_left = max(1, int(slow_sec - elapsed + 0.99))
+                        raise HTTPException(status_code=429, detail=f"Modo lento ativo: aguarde {wait_left}s.")
+                except ValueError:
+                    pass
         msg = conn.execute(
             "SELECT COALESCE(is_pinned, 0) AS pinned FROM messages WHERE id = ? AND channel_id = ?",
             (message_id, channel_id),
@@ -1543,6 +1661,344 @@ async def transfer_ownership(
         member_ids, {"type": "server_updated", "server_id": server_id}
     )
     return {"ok": True}
+
+
+# ---------- Account Security, Profiles, Blocks, Bans, Mentions & Link Preview ----------
+
+
+@app.post("/api/auth/security")
+async def update_account_security(
+    payload: AccountSecurityRequest, current_user: dict = Depends(get_current_user)
+) -> dict:
+    if not verify_password(payload.current_password, current_user["password_hash"]):
+        raise HTTPException(status_code=403, detail="Senha atual incorreta.")
+    updates = {}
+    if payload.new_email is not None:
+        new_email = payload.new_email.strip().lower()
+        if "@" not in new_email or "." not in new_email.split("@")[-1]:
+            raise HTTPException(status_code=400, detail="E-mail inválido.")
+        with db_session() as conn:
+            dup = conn.execute(
+                "SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?",
+                (new_email, current_user["id"]),
+            ).fetchone()
+            if dup:
+                raise HTTPException(status_code=409, detail="E-mail já está em uso.")
+        updates["email"] = new_email
+    if payload.new_password is not None:
+        updates["password_hash"] = hash_password(payload.new_password)
+    if updates:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        values = list(updates.values()) + [current_user["id"]]
+        with db_session() as conn:
+            conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", values)
+        invalidate_user_cache(current_user["id"])
+    return serialize_user(get_user_by_id(current_user["id"]), include_email=True)
+
+
+@app.post("/api/auth/delete")
+async def delete_own_account(
+    payload: AccountDeleteRequest, current_user: dict = Depends(get_current_user)
+) -> dict:
+    if not verify_password(payload.password, current_user["password_hash"]):
+        raise HTTPException(status_code=403, detail="Senha incorreta.")
+    uid = current_user["id"]
+    delete_upload_file(current_user.get("avatar_url", ""))
+    delete_upload_file(current_user.get("banner_url", ""))
+    with db_session() as conn:
+        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+    invalidate_user_cache(uid)
+    return {"ok": True}
+
+
+@app.get("/api/users/{target_id}/profile")
+async def get_user_profile_details(
+    target_id: str, current_user: dict = Depends(get_current_user)
+) -> dict:
+    uid = current_user["id"]
+    with db_session() as conn:
+        target = conn.execute("SELECT * FROM users WHERE id = ?", (target_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+        owned_count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM servers WHERE owner_id = ?", (target_id,)
+        ).fetchone()["cnt"]
+        blocked_row = conn.execute(
+            "SELECT 1 FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?",
+            (uid, target_id),
+        ).fetchone()
+        mutual_servers = conn.execute(
+            """
+            SELECT s.id, s.name, s.icon_color, s.icon_url
+            FROM servers s
+            JOIN server_members m1 ON m1.server_id = s.id AND m1.user_id = ?
+            JOIN server_members m2 ON m2.server_id = s.id AND m2.user_id = ?
+            ORDER BY LOWER(s.name)
+            """,
+            (uid, target_id),
+        ).fetchall()
+        my_friends = conn.execute(
+            """
+            SELECT CASE WHEN user_id = ? THEN friend_id ELSE user_id END AS fid
+            FROM friendships WHERE status = 'accepted' AND (user_id = ? OR friend_id = ?)
+            """,
+            (uid, uid, uid),
+        ).fetchall()
+        my_fids = {r["fid"] for r in my_friends}
+        their_friends = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_url, u.status
+            FROM friendships f
+            JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END
+            WHERE f.status = 'accepted' AND (f.user_id = ? OR f.friend_id = ?)
+            """,
+            (target_id, target_id, target_id),
+        ).fetchall()
+        mutual_friends = [
+            serialize_user(dict(r)) for r in their_friends if r["id"] in my_fids and r["id"] != uid
+        ]
+
+    badges = []
+    if owned_count > 0:
+        badges.append({"id": "owner", "label": "Dono de Servidor"})
+    badges.append({"id": "pioneer", "label": "Pioneiro do Sherex"})
+    return {
+        "user": serialize_user(dict(target)),
+        "mutual_servers": [dict(s) for s in mutual_servers],
+        "mutual_friends": mutual_friends,
+        "is_blocked": bool(blocked_row),
+        "badges": badges,
+    }
+
+
+@app.get("/api/blocks")
+async def list_blocked_users(current_user: dict = Depends(get_current_user)) -> List[dict]:
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_url, u.status, u.created_at
+            FROM user_blocks b
+            JOIN users u ON u.id = b.blocked_id
+            WHERE b.blocker_id = ?
+            ORDER BY b.created_at DESC
+            """,
+            (current_user["id"],),
+        ).fetchall()
+    return [serialize_user(dict(r)) for r in rows]
+
+
+@app.post("/api/users/{target_id}/block")
+async def block_user(target_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    uid = current_user["id"]
+    if target_id == uid:
+        raise HTTPException(status_code=400, detail="Você não pode bloquear a si mesmo.")
+    with db_session() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)",
+            (uid, target_id, utc_now()),
+        )
+        conn.execute(
+            "DELETE FROM friendships WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
+            (uid, target_id, target_id, uid),
+        )
+    await manager.broadcast_to_users([uid, target_id], {"type": "friends_updated"})
+    return {"ok": True}
+
+
+@app.delete("/api/users/{target_id}/block")
+async def unblock_user(target_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    with db_session() as conn:
+        conn.execute(
+            "DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?",
+            (current_user["id"], target_id),
+        )
+    return {"ok": True}
+
+
+@app.get("/api/servers/{server_id}/bans")
+async def list_server_bans(
+    server_id: str, current_user: dict = Depends(get_current_user)
+) -> List[dict]:
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode ver banimentos.")
+        rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_url, b.reason, b.created_at
+            FROM server_bans b
+            JOIN users u ON u.id = b.user_id
+            WHERE b.server_id = ?
+            ORDER BY b.created_at DESC
+            """,
+            (server_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/servers/{server_id}/bans/{member_id}")
+async def ban_server_member(
+    server_id: str,
+    member_id: str,
+    payload: ServerBanRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode banir membros.")
+        if member_id == srv["owner_id"]:
+            raise HTTPException(status_code=400, detail="O dono não pode ser banido.")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO server_bans (server_id, user_id, banned_by, reason, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (server_id, member_id, current_user["id"], (payload.reason or "").strip(), utc_now()),
+        )
+        conn.execute(
+            "DELETE FROM server_members WHERE server_id = ? AND user_id = ?",
+            (server_id, member_id),
+        )
+    invalidate_server_members_cache(server_id)
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(
+        member_ids + [member_id], {"type": "server_updated", "server_id": server_id}
+    )
+    return {"ok": True}
+
+
+@app.delete("/api/servers/{server_id}/bans/{user_id}")
+async def unban_server_member(
+    server_id: str, user_id: str, current_user: dict = Depends(get_current_user)
+) -> dict:
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode desbanir.")
+        conn.execute(
+            "DELETE FROM server_bans WHERE server_id = ? AND user_id = ?",
+            (server_id, user_id),
+        )
+    return {"ok": True}
+
+
+@app.post("/api/servers/{server_id}/invite/regenerate")
+async def regenerate_server_invite(
+    server_id: str, current_user: dict = Depends(get_current_user)
+) -> dict:
+    new_code = secrets.token_hex(4).upper()
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode gerar novo convite.")
+        conn.execute("UPDATE servers SET invite_code = ? WHERE id = ?", (new_code, server_id))
+    member_ids = get_server_member_ids(server_id)
+    await manager.broadcast_to_users(member_ids, {"type": "server_updated", "server_id": server_id})
+    return {"invite_code": new_code}
+
+
+@app.delete("/api/servers/{server_id}")
+async def delete_server(server_id: str, current_user: dict = Depends(get_current_user)) -> dict:
+    member_ids = get_server_member_ids(server_id)
+    with db_session() as conn:
+        srv = conn.execute("SELECT owner_id, icon_url FROM servers WHERE id = ?", (server_id,)).fetchone()
+        if not srv or srv["owner_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Apenas o dono pode excluir o servidor.")
+        delete_upload_file(srv["icon_url"] or "")
+        conn.execute("DELETE FROM servers WHERE id = ?", (server_id,))
+    invalidate_server_members_cache(server_id)
+    await manager.broadcast_to_users(member_ids, {"type": "server_updated", "server_id": server_id})
+    return {"ok": True}
+
+
+@app.get("/api/mentions")
+async def list_recent_mentions(current_user: dict = Depends(get_current_user)) -> List[dict]:
+    uid = current_user["id"]
+    pattern = f"%@{current_user['username']}%"
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT m.id, m.channel_id, m.content, m.created_at,
+                   c.name AS channel_name, s.id AS server_id, s.name AS server_name,
+                   u.display_name AS author_name, u.username AS author_username,
+                   u.avatar_color, u.avatar_url
+            FROM messages m
+            JOIN channels c ON c.id = m.channel_id
+            JOIN servers s ON s.id = c.server_id
+            JOIN server_members sm ON sm.server_id = s.id AND sm.user_id = ?
+            JOIN users u ON u.id = m.author_id
+            WHERE m.author_id != ? AND LOWER(m.content) LIKE LOWER(?)
+            ORDER BY m.created_at DESC
+            LIMIT 30
+            """,
+            (uid, uid, pattern),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _is_safe_public_host(hostname: str) -> bool:
+    import ipaddress
+    import socket
+
+    if not hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(hostname, None)
+    except Exception:
+        return False
+    for info in infos:
+        ip_str = info[4][0].split("%")[0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+@app.get("/api/link-preview")
+async def get_link_preview(
+    url: str = Query(..., min_length=8, max_length=500),
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    import re as _re
+
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="URL inválida.")
+    if not _is_safe_public_host(parsed.hostname):
+        raise HTTPException(status_code=400, detail="Host não permitido.")
+    rate_limiter.check(f"preview:{current_user['id']}", max_hits=20, window_seconds=30)
+
+    def _fetch() -> dict:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "SherexBot/1.0 (+https://concordio-t5ld.onrender.com)"},
+        )
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            ctype = resp.headers.get("Content-Type", "")
+            if "text/html" not in ctype.lower():
+                return {"url": url, "title": parsed.hostname, "description": ""}
+            raw = resp.read(65536).decode("utf-8", errors="ignore")
+        title_m = _re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', raw, _re.I)
+        if not title_m:
+            title_m = _re.search(r"<title[^>]*>(.*?)</title>", raw, _re.I | _re.S)
+        desc_m = _re.search(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)["\']', raw, _re.I)
+        if not desc_m:
+            desc_m = _re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']', raw, _re.I)
+        return {
+            "url": url,
+            "site": parsed.hostname,
+            "title": (title_m.group(1).strip() if title_m else parsed.hostname)[:140],
+            "description": (desc_m.group(1).strip() if desc_m else "")[:240],
+        }
+
+    try:
+        return await asyncio.to_thread(_fetch)
+    except Exception:
+        return {"url": url, "site": parsed.hostname, "title": parsed.hostname, "description": ""}
 
 
 # ---------- WebRTC ICE / TURN Config ----------

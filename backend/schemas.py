@@ -22,6 +22,21 @@ class ProfileUpdateRequest(BaseModel):
     custom_status: Optional[str] = Field(None, max_length=80)
     avatar_color: Optional[str] = Field(None, max_length=16)
     avatar_url: Optional[str] = Field(None, max_length=300)
+    about_me: Optional[str] = Field(None, max_length=300)
+    pronouns: Optional[str] = Field(None, max_length=40)
+    banner_url: Optional[str] = Field(None, max_length=300)
+    allow_friend_requests: Optional[bool] = None
+    allow_dms: Optional[bool] = None
+
+
+class AccountSecurityRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=72)
+    new_email: Optional[str] = Field(None, min_length=5, max_length=120)
+    new_password: Optional[str] = Field(None, min_length=8, max_length=72)
+
+
+class AccountDeleteRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=72)
 
 
 class ServerUpdateRequest(BaseModel):
@@ -49,7 +64,13 @@ class ChannelCreateRequest(BaseModel):
 
 
 class ChannelUpdateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=60)
+    name: Optional[str] = Field(None, min_length=1, max_length=60)
+    topic: Optional[str] = Field(None, max_length=250)
+    slowmode_seconds: Optional[int] = Field(None, ge=0, le=300)
+
+
+class ServerBanRequest(BaseModel):
+    reason: Optional[str] = Field("", max_length=200)
 
 
 class MemberRoleUpdateRequest(BaseModel):

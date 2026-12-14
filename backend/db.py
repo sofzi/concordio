@@ -228,6 +228,26 @@ def init_db() -> None:
                 PRIMARY KEY(message_id, user_id, emoji),
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS user_blocks (
+                blocker_id TEXT NOT NULL,
+                blocked_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY(blocker_id, blocked_id),
+                FOREIGN KEY(blocker_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY(blocked_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS server_bans (
+                server_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                banned_by TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY(server_id, user_id),
+                FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
         conn.commit()
@@ -240,6 +260,13 @@ def init_db() -> None:
             "ALTER TABLE messages ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE server_members ADD COLUMN role_name TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE server_members ADD COLUMN role_color TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN about_me TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN pronouns TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN banner_url TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN allow_friend_requests INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE users ADD COLUMN allow_dms INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE channels ADD COLUMN topic TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE channels ADD COLUMN slowmode_seconds INTEGER NOT NULL DEFAULT 0",
         ]
         for stmt in migrations:
             try:
