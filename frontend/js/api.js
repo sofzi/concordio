@@ -54,7 +54,8 @@ export const api = {
   acceptFriend: (id) => apiRequest(`/api/friends/${id}/accept`, { method: "POST" }),
   removeFriend: (id) => apiRequest(`/api/friends/${id}`, { method: "DELETE" }),
 
-  getDmMessages: (friendId) => apiRequest(`/api/dms/${friendId}/messages`),
+  getDmMessages: (friendId, before = "") =>
+    apiRequest(`/api/dms/${friendId}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
   searchDmMessages: (friendId, q) =>
     apiRequest(`/api/dms/${friendId}/messages/search?q=${encodeURIComponent(q)}`),
   sendDmMessage: (friendId, body) =>
@@ -85,7 +86,8 @@ export const api = {
   deleteChannel: (serverId, channelId) =>
     apiRequest(`/api/servers/${serverId}/channels/${channelId}`, { method: "DELETE" }),
 
-  getChannelMessages: (channelId) => apiRequest(`/api/channels/${channelId}/messages`),
+  getChannelMessages: (channelId, before = "") =>
+    apiRequest(`/api/channels/${channelId}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
   searchChannelMessages: (channelId, q) =>
     apiRequest(`/api/channels/${channelId}/messages/search?q=${encodeURIComponent(q)}`),
   getRtcConfig: () => apiRequest("/api/rtc/config"),

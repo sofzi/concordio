@@ -2001,3 +2001,20 @@ button {
   color: var(--text-secondary);
   font-size: 15px;
 }
+
+/* ---------- Reconnect Banner & Load Older Messages ---------- */
+.reconnect-banner {
+  background: var(--yellow);
+  color: #1E1F22;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  padding: 4px 12px;
+  flex-shrink: 0;
+}
+
+.load-older-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 10px 16px 4px;
+}

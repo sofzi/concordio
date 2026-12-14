@@ -302,6 +302,15 @@ function connectWebSocket() {
   state.ws = ws;
 
   ws.onopen = () => {
+    $("reconnect-banner")?.classList.add("hidden");
+    if (state.voiceChannelId) {
+      wsSend({
+        type: "voice_join",
+        channel_id: state.voiceChannelId,
+        muted: state.muted,
+        deafened: state.deafened,
+      });
+    }
     if (_wsHeartbeatTimer) clearInterval(_wsHeartbeatTimer);
     _wsHeartbeatTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -323,6 +332,7 @@ function connectWebSocket() {
     }
     if (state.ws === ws) state.ws = null;
     if (getToken() && state.user) {
+      $("reconnect-banner")?.classList.remove("hidden");
       setTimeout(connectWebSocket, 1500);
     }
   };
@@ -575,6 +585,10 @@ $("auth-switch-btn").addEventListener("click", toggleAuthMode);
 $("auth-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("auth-error").classList.add("hidden");
+  const submitBtn = $("auth-submit-btn");
+  const prevLabel = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Conectando...";
   const login = $("auth-login-input").value.trim();
   const password = $("auth-password-input").value;
 
@@ -593,6 +607,9 @@ $("auth-form").addEventListener("submit", async (e) => {
   } catch (err) {
     $("auth-error").textContent = err.message;
     $("auth-error").classList.remove("hidden");
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = prevLabel;
   }
 });
 
@@ -1603,6 +1620,11 @@ function renderChatMessages(scrollBottom = false) {
       <h2>Bem-vindo ao início da conversa!</h2>
       <p>Envie mensagens, imagens, reações ou entre em uma chamada de voz com seus amigos.</p>
     </div>
+    ${
+      state.messages.length >= 60
+        ? `<div class="load-older-wrap"><button type="button" class="btn-ghost btn-sm" id="load-older-btn">Carregar mensagens mais antigas</button></div>`
+        : ""
+    }
   `;
 
   let prevAuthor = null;
@@ -1699,6 +1721,34 @@ function renderChatMessages(scrollBottom = false) {
   }
 
   box.innerHTML = html;
+
+  $("load-older-btn")?.addEventListener("click", async () => {
+    const oldest = state.messages[0]?.created_at;
+    if (!oldest) return;
+    const btn = $("load-older-btn");
+    btn.disabled = true;
+    btn.textContent = "Carregando...";
+    try {
+      const older = isDm
+        ? await api.getDmMessages(state.activeDmUserId, oldest)
+        : await api.getChannelMessages(state.activeChannelId, oldest);
+      if (older.length === 0) {
+        btn.parentElement?.remove();
+        showToast("Você chegou ao início do histórico.", "info");
+        return;
+      }
+      const existingIds = new Set(state.messages.map((m) => m.id));
+      const uniqueOlder = older.filter((m) => !existingIds.has(m.id));
+      state.messages = [...uniqueOlder, ...state.messages];
+      const cacheKey = isDm ? `dm:${state.activeDmUserId}` : `ch:${state.activeChannelId}`;
+      state.messageCache.set(cacheKey, state.messages);
+      renderChatMessages(false);
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = "Carregar mensagens mais antigas";
+      showToast(err.message, "error");
+    }
+  });
 
   box.querySelectorAll("[data-profile-uid]").forEach((el) => {
     el.addEventListener("click", (e) => {

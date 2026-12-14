@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/discord.css?v=20261214o" />
+  <link rel="stylesheet" href="/static/css/discord.css?v=20261214p" />
 </head>
 <body>
   <!-- Landing / Homepage (Discord-style) -->
@@ -224,6 +224,7 @@
 
     <!-- 3. Main Content Area -->
     <main class="main-area">
+      <div id="reconnect-banner" class="reconnect-banner hidden">Reconectando ao Sherex...</div>
       <header class="main-header" id="main-header"></header>
 
       <!-- Voice / Screen Share Stage (visible when in voice call) -->
@@ -263,6 +264,6 @@
   <!-- Hidden audio elements container for WebRTC streams -->
   <div id="rtc-audio-container" class="hidden"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261214o"></script>
+  <script type="module" src="/static/js/app.js?v=20261214p"></script>
 </body>
 </html>

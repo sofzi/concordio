@@ -9,7 +9,7 @@ from pathlib import Path
 import random
 import secrets
 import time
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 import urllib.parse
 import urllib.request
 import uuid
@@ -602,7 +602,10 @@ async def remove_friend(
 
 @app.get("/api/dms/{friend_id}/messages")
 async def get_dm_messages(
-    friend_id: str, current_user: dict = Depends(get_current_user)
+    friend_id: str,
+    before: Optional[str] = Query(None, max_length=64),
+    limit: int = Query(60, ge=1, le=150),
+    current_user: dict = Depends(get_current_user),
 ) -> List[dict]:
     uid = current_user["id"]
     if not are_friends(uid, friend_id):
@@ -610,19 +613,34 @@ async def get_dm_messages(
             status_code=403, detail="Você só pode ler DMs de amigos adicionados."
         )
     with db_session() as conn:
-        rows = conn.execute(
-            """
-            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
-            FROM dm_messages m
-            JOIN users u ON u.id = m.sender_id
-            WHERE (m.sender_id = ? AND m.receiver_id = ?)
-               OR (m.sender_id = ? AND m.receiver_id = ?)
-            ORDER BY m.created_at ASC
-            LIMIT 150
-            """,
-            (uid, friend_id, friend_id, uid),
-        ).fetchall()
-        msgs = [dict(r) for r in rows]
+        if before:
+            rows = conn.execute(
+                """
+                SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+                FROM dm_messages m
+                JOIN users u ON u.id = m.sender_id
+                WHERE ((m.sender_id = ? AND m.receiver_id = ?)
+                    OR (m.sender_id = ? AND m.receiver_id = ?))
+                  AND m.created_at < ?
+                ORDER BY m.created_at DESC
+                LIMIT ?
+                """,
+                (uid, friend_id, friend_id, uid, before, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
+                FROM dm_messages m
+                JOIN users u ON u.id = m.sender_id
+                WHERE (m.sender_id = ? AND m.receiver_id = ?)
+                   OR (m.sender_id = ? AND m.receiver_id = ?)
+                ORDER BY m.created_at DESC
+                LIMIT ?
+                """,
+                (uid, friend_id, friend_id, uid, limit),
+            ).fetchall()
+        msgs = [dict(r) for r in reversed(rows)]
         return attach_message_extras(conn, msgs, "dm_messages")
 
 
@@ -985,7 +1003,10 @@ async def delete_channel(
 
 @app.get("/api/channels/{channel_id}/messages")
 async def get_channel_messages(
-    channel_id: str, current_user: dict = Depends(get_current_user)
+    channel_id: str,
+    before: Optional[str] = Query(None, max_length=64),
+    limit: int = Query(60, ge=1, le=150),
+    current_user: dict = Depends(get_current_user),
 ) -> List[dict]:
     with db_session() as conn:
         ch = conn.execute(
@@ -1000,21 +1021,37 @@ async def get_channel_messages(
         if not member:
             raise HTTPException(status_code=403, detail="Sem acesso ao canal.")
 
-        rows = conn.execute(
-            """
-            SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url,
-                   COALESCE(sm.role_name, '') AS role_name,
-                   COALESCE(sm.role_color, '') AS role_color
-            FROM messages m
-            JOIN users u ON u.id = m.author_id
-            LEFT JOIN server_members sm ON sm.server_id = ? AND sm.user_id = m.author_id
-            WHERE m.channel_id = ?
-            ORDER BY m.created_at ASC
-            LIMIT 150
-            """,
-            (ch["server_id"], channel_id),
-        ).fetchall()
-        msgs = [dict(r) for r in rows]
+        if before:
+            rows = conn.execute(
+                """
+                SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url,
+                       COALESCE(sm.role_name, '') AS role_name,
+                       COALESCE(sm.role_color, '') AS role_color
+                FROM messages m
+                JOIN users u ON u.id = m.author_id
+                LEFT JOIN server_members sm ON sm.server_id = ? AND sm.user_id = m.author_id
+                WHERE m.channel_id = ? AND m.created_at < ?
+                ORDER BY m.created_at DESC
+                LIMIT ?
+                """,
+                (ch["server_id"], channel_id, before, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url,
+                       COALESCE(sm.role_name, '') AS role_name,
+                       COALESCE(sm.role_color, '') AS role_color
+                FROM messages m
+                JOIN users u ON u.id = m.author_id
+                LEFT JOIN server_members sm ON sm.server_id = ? AND sm.user_id = m.author_id
+                WHERE m.channel_id = ?
+                ORDER BY m.created_at DESC
+                LIMIT ?
+                """,
+                (ch["server_id"], channel_id, limit),
+            ).fetchall()
+        msgs = [dict(r) for r in reversed(rows)]
         return attach_message_extras(conn, msgs, "messages")
 
 
