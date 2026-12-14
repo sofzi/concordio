@@ -2216,6 +2216,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
             if ev_type == "ping":
                 await websocket.send_json({"type": "pong"})
                 continue
+            user = get_user_by_id(user_id) or user
 
             if ev_type == "chat_send":
                 try:
