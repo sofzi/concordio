@@ -150,10 +150,63 @@ function showToast(msg, type = "info") {
 }
 
 function openModal(html, wide = false) {
+  closeMobileDrawers();
   $("modal-box").classList.toggle("wide", Boolean(wide));
   $("modal-box").innerHTML = html;
   $("modal-overlay").classList.remove("hidden");
 }
+
+function isMobileViewport() {
+  return window.innerWidth <= 768;
+}
+
+function openLeftDrawer() {
+  $("left-drawer")?.classList.add("open");
+  $("members-sidebar")?.classList.remove("mobile-open");
+  $("mobile-backdrop")?.classList.remove("hidden");
+}
+
+function openMembersDrawer() {
+  $("members-sidebar")?.classList.add("mobile-open");
+  $("left-drawer")?.classList.remove("open");
+  $("mobile-backdrop")?.classList.remove("hidden");
+}
+
+function closeMobileDrawers() {
+  $("left-drawer")?.classList.remove("open");
+  $("members-sidebar")?.classList.remove("mobile-open");
+  $("mobile-backdrop")?.classList.add("hidden");
+}
+
+$("mobile-backdrop")?.addEventListener("click", closeMobileDrawers);
+
+// Swipe gesture to open/close navigation drawer on mobile
+let _touchStartX = 0;
+let _touchStartY = 0;
+window.addEventListener(
+  "touchstart",
+  (e) => {
+    if (!isMobileViewport() || !e.touches?.[0]) return;
+    _touchStartX = e.touches[0].clientX;
+    _touchStartY = e.touches[0].clientY;
+  },
+  { passive: true }
+);
+window.addEventListener(
+  "touchend",
+  (e) => {
+    if (!isMobileViewport() || !e.changedTouches?.[0]) return;
+    const dx = e.changedTouches[0].clientX - _touchStartX;
+    const dy = Math.abs(e.changedTouches[0].clientY - _touchStartY);
+    if (dy > 60) return;
+    if (_touchStartX < 36 && dx > 65) {
+      openLeftDrawer();
+    } else if (dx < -65) {
+      closeMobileDrawers();
+    }
+  },
+  { passive: true }
+);
 
 function closeModal() {
   $("modal-overlay").classList.add("hidden");
@@ -623,6 +676,7 @@ function renderSidebar() {
     $("nav-friends-btn")?.addEventListener("click", () => {
       state.activeDmUserId = null;
       state.replyTo = null;
+      closeMobileDrawers();
       renderAll();
     });
     container.querySelectorAll("[data-dm-id]").forEach((el) => {
@@ -712,6 +766,7 @@ async function selectTextChannel(channelId) {
   delete state.unreadChannels[channelId];
   state.messages = await api.getChannelMessages(channelId);
   saveNavState();
+  closeMobileDrawers();
   renderSidebar();
   renderMainHeader();
   renderMainBody();
@@ -724,6 +779,7 @@ async function openDm(friendId) {
   delete state.unreadDms[friendId];
   state.messages = await api.getDmMessages(friendId);
   saveNavState();
+  closeMobileDrawers();
   renderAll();
 }
 
@@ -764,18 +820,22 @@ function findChannelById(channelId) {
 
 function renderMainHeader() {
   const header = $("main-header");
+  const menuBtnHtml = `<button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" title="Abrir menu">☰</button>`;
+
   if (state.viewMode === "home") {
     if (state.activeDmUserId) {
       const friend = state.friendsData.friends.find((f) => f.id === state.activeDmUserId);
       header.innerHTML = `
         <div class="header-left">
+          ${menuBtnHtml}
           <span style="color:var(--text-muted)">@</span>
-          <span>${escapeHtml(friend ? friend.display_name : "DM")}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(friend ? friend.display_name : "DM")}</span>
         </div>
         <div>
           <button type="button" class="btn-blurple btn-sm" id="dm-private-call-btn">📞 Ligar</button>
         </div>
       `;
+      $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
       $("dm-private-call-btn")?.addEventListener("click", () => {
         if (friend) startDmCall(friend);
       });
@@ -785,7 +845,8 @@ function renderMainHeader() {
     const pendingCount = state.friendsData.incoming.length;
     header.innerHTML = `
       <div class="header-left">
-        <span>👋 Amigos</span>
+        ${menuBtnHtml}
+        <span style="flex-shrink:0">👋 Amigos</span>
         <div class="header-tabs">
           <button type="button" class="tab-btn ${state.homeTab === "online" ? "active" : ""}" data-htab="online">Online</button>
           <button type="button" class="tab-btn ${state.homeTab === "all" ? "active" : ""}" data-htab="all">Todos</button>
@@ -796,6 +857,7 @@ function renderMainHeader() {
         </div>
       </div>
     `;
+    $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
     header.querySelectorAll("[data-htab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.homeTab = btn.dataset.htab;
@@ -810,17 +872,17 @@ function renderMainHeader() {
   const ch = srv?.channels.find((c) => c.id === state.activeChannelId);
   header.innerHTML = `
     <div class="header-left">
+      ${menuBtnHtml}
       <span style="color:var(--channel-icon);font-size:20px">#</span>
-      <span>${escapeHtml(ch ? ch.name : "canal")}</span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(ch ? ch.name : "canal")}</span>
     </div>
-    <div style="display:flex;align-items:center;gap:8px">
-      <button type="button" class="btn-ghost btn-sm" id="open-pins-btn" title="Mensagens Fixadas">📌 Fixadas</button>
-      <button type="button" class="btn-ghost btn-sm" id="copy-invite-header-btn" title="Copiar convite">
-        Convite: <strong>${escapeHtml(srv?.invite_code || "")}</strong>
-      </button>
+    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+      <button type="button" class="btn-ghost btn-sm" id="open-pins-btn" title="Mensagens Fixadas">📌</button>
+      <button type="button" class="btn-ghost btn-sm" id="copy-invite-header-btn" title="Copiar link de convite">🔗</button>
       <button type="button" class="icon-btn" id="toggle-members-btn" title="Lista de Membros">👥</button>
     </div>
   `;
+  $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
   $("open-pins-btn")?.addEventListener("click", () => openPinnedMessagesModal());
   $("copy-invite-header-btn")?.addEventListener("click", () => {
     const invUrl = `${location.origin}/?invite=${srv?.invite_code || ""}`;
@@ -828,8 +890,12 @@ function renderMainHeader() {
     showToast(`Link de convite copiado: ${invUrl}`, "success");
   });
   $("toggle-members-btn")?.addEventListener("click", () => {
-    state.showMembers = !state.showMembers;
-    renderMembersSidebar();
+    if (isMobileViewport()) {
+      openMembersDrawer();
+    } else {
+      state.showMembers = !state.showMembers;
+      renderMembersSidebar();
+    }
   });
 }
 
@@ -1225,6 +1291,15 @@ function renderChatMessages(scrollBottom = false) {
 
   box.innerHTML = html;
 
+  box.querySelectorAll(".msg-group").forEach((grp) => {
+    grp.addEventListener("click", (e) => {
+      if (e.target.closest("button, a")) return;
+      const wasSelected = grp.classList.contains("selected");
+      box.querySelectorAll(".msg-group.selected").forEach((x) => x.classList.remove("selected"));
+      if (!wasSelected) grp.classList.add("selected");
+    });
+  });
+
   box.querySelectorAll("[data-reply-msg]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const m = state.messages.find((x) => x.id === btn.dataset.replyMsg);
@@ -1325,6 +1400,7 @@ function renderTypingIndicator() {
 // ---------- Voice & Screen Share ----------
 
 async function joinVoiceChannel(channelId) {
+  closeMobileDrawers();
   if (state.voiceChannelId === channelId) {
     state.voiceStageMinimized = false;
     renderVoiceStage();
