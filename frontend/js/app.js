@@ -1852,6 +1852,85 @@ function buildMessageHtml(m, { isDm, isSrvOwner, compact }) {
 }
 
 function bindMessageContainerEvents(box, isDm) {
+  if (!box.dataset.msgDelegated) {
+    box.dataset.msgDelegated = "1";
+    box.addEventListener("contextmenu", (e) => {
+      const grp = e.target.closest(".msg-group");
+      if (!grp) return;
+      e.preventDefault();
+      const msgId = grp.dataset.msgId || grp.querySelector("[data-reply-msg]")?.dataset.replyMsg;
+      const m = msgId ? state.messages.find((x) => x.id === msgId) : null;
+      if (m) openMessageContextMenu(m, e.clientX, e.clientY);
+    });
+    box.addEventListener("click", async (e) => {
+      const profEl = e.target.closest("[data-profile-uid]");
+      if (profEl) {
+        e.stopPropagation();
+        const uid = profEl.dataset.profileUid;
+        const srv = state.servers.find((s) => s.id === state.activeServerId);
+        const member = srv?.members.find((x) => x.id === uid) || state.friendsData.friends.find((x) => x.id === uid);
+        const msgUser = state.messages.find((x) => (x.author_id || x.sender_id) === uid);
+        openUserProfileCard(member || (msgUser ? { id: uid, ...msgUser } : null));
+        return;
+      }
+      const replyBtn = e.target.closest("[data-reply-msg]");
+      if (replyBtn) {
+        const m = state.messages.find((x) => x.id === replyBtn.dataset.replyMsg);
+        if (m) {
+          state.replyTo = { id: m.id, display_name: m.display_name, content: m.content };
+          renderReplyBanner();
+          $("chat-input")?.focus();
+        }
+        return;
+      }
+      const quickReactBtn = e.target.closest("[data-quick-react]");
+      if (quickReactBtn) {
+        openQuickReactModal(quickReactBtn.dataset.quickReact);
+        return;
+      }
+      const reactBtn = e.target.closest("[data-react-msg]");
+      if (reactBtn) {
+        await api.toggleReaction(reactBtn.dataset.reactMsg, reactBtn.dataset.reactEmoji);
+        return;
+      }
+      const editBtn = e.target.closest("[data-edit-msg]");
+      if (editBtn) {
+        openEditMessageModal(editBtn.dataset.editMsg);
+        return;
+      }
+      const pinBtn = e.target.closest("[data-pin-msg]");
+      if (pinBtn) {
+        const res = await api.togglePinMessage(state.activeChannelId, pinBtn.dataset.pinMsg);
+        showToast(res.is_pinned ? "Mensagem fixada!" : "Mensagem desafixada.", "info");
+        return;
+      }
+      const delBtn = e.target.closest("[data-del-msg]");
+      if (delBtn) {
+        const id = delBtn.dataset.delMsg;
+        if (state.viewMode === "home") await api.deleteDmMessage(state.activeDmUserId, id);
+        else await api.deleteChannelMessage(state.activeChannelId, id);
+        return;
+      }
+      const img = e.target.closest(".msg-attachment img");
+      if (img) {
+        e.stopPropagation();
+        const src = img.getAttribute("src") || "";
+        openModal(
+          `<div class="lightbox-wrap"><img src="${escapeHtml(src)}" alt="${escapeHtml(img.alt || "")}" /><div style="display:flex;gap:10px"><a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="text-decoration:none">Abrir original</a><button type="button" class="btn-blurple btn-sm" id="close-lightbox-btn">Fechar</button></div></div>`,
+          true
+        );
+        $("close-lightbox-btn")?.addEventListener("click", closeModal);
+        return;
+      }
+      const grp = e.target.closest(".msg-group");
+      if (grp && !e.target.closest("button, a")) {
+        const wasSelected = grp.classList.contains("selected");
+        box.querySelectorAll(".msg-group.selected").forEach((x) => x.classList.remove("selected"));
+        if (!wasSelected) grp.classList.add("selected");
+      }
+    });
+  }
+
   box.querySelectorAll("[data-link-preview]:not([data-lp-bound])").forEach(async (el) => {
     el.dataset.lpBound = "1";
     const url = el.dataset.linkPreview;
@@ -1985,93 +2064,6 @@ function renderChatMessages(scrollBottom = false) {
       btn.textContent = "Carregar mensagens mais antigas";
       showToast(err.message, "error");
     }
-  });
-
-  box.querySelectorAll("[data-profile-uid]").forEach((el) => {
-    el.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const uid = el.dataset.profileUid;
-      const srv = state.servers.find((s) => s.id === state.activeServerId);
-      const member = srv?.members.find((x) => x.id === uid) || state.friendsData.friends.find((x) => x.id === uid);
-      const msgUser = state.messages.find((x) => (x.author_id || x.sender_id) === uid);
-      openUserProfileCard(member || (msgUser ? { id: uid, ...msgUser } : null));
-    });
-  });
-
-  box.querySelectorAll(".msg-group").forEach((grp) => {
-    grp.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      const replyBtn = grp.querySelector("[data-reply-msg]");
-      const msgId = replyBtn ? replyBtn.dataset.replyMsg : null;
-      const m = msgId ? state.messages.find((x) => x.id === msgId) : null;
-      if (m) openMessageContextMenu(m, e.clientX, e.clientY);
-    });
-    grp.addEventListener("click", (e) => {
-      if (e.target.closest("button, a")) return;
-      const wasSelected = grp.classList.contains("selected");
-      box.querySelectorAll(".msg-group.selected").forEach((x) => x.classList.remove("selected"));
-      if (!wasSelected) grp.classList.add("selected");
-    });
-  });
-
-  box.querySelectorAll("[data-reply-msg]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const m = state.messages.find((x) => x.id === btn.dataset.replyMsg);
-      if (m) {
-        state.replyTo = { id: m.id, display_name: m.display_name, content: m.content };
-        renderReplyBanner();
-        $("chat-input")?.focus();
-      }
-    });
-  });
-
-  box.querySelectorAll("[data-quick-react]").forEach((btn) => {
-    btn.addEventListener("click", () => openQuickReactModal(btn.dataset.quickReact));
-  });
-
-  box.querySelectorAll("[data-react-msg]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await api.toggleReaction(btn.dataset.reactMsg, btn.dataset.reactEmoji);
-    });
-  });
-
-  box.querySelectorAll("[data-edit-msg]").forEach((btn) => {
-    btn.addEventListener("click", () => openEditMessageModal(btn.dataset.editMsg));
-  });
-
-  box.querySelectorAll("[data-pin-msg]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const res = await api.togglePinMessage(state.activeChannelId, btn.dataset.pinMsg);
-      showToast(res.is_pinned ? "Mensagem fixada!" : "Mensagem desafixada.", "info");
-    });
-  });
-
-  box.querySelectorAll("[data-del-msg]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.dataset.delMsg;
-      if (state.viewMode === "home") await api.deleteDmMessage(state.activeDmUserId, id);
-      else await api.deleteChannelMessage(state.activeChannelId, id);
-    });
-  });
-
-  box.querySelectorAll(".msg-attachment img").forEach((img) => {
-    img.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const src = img.getAttribute("src") || "";
-      openModal(
-        `
-        <div class="lightbox-wrap">
-          <img src="${escapeHtml(src)}" alt="${escapeHtml(img.alt || "")}" />
-          <div style="display:flex;gap:10px">
-            <a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm" style="text-decoration:none">Abrir original</a>
-            <button type="button" class="btn-blurple btn-sm" id="close-lightbox-btn">Fechar</button>
-          </div>
-        </div>
-      `,
-        true
-      );
-      $("close-lightbox-btn")?.addEventListener("click", closeModal);
-    });
   });
 
   if (scrollBottom) {

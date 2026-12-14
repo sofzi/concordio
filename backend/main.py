@@ -2026,11 +2026,21 @@ async def get_link_preview(
     rate_limiter.check(f"preview:{current_user['id']}", max_hits=20, window_seconds=30)
 
     def _fetch() -> dict:
+        import html as _html
+
+        class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                np = urllib.parse.urlparse(newurl)
+                if np.scheme not in ("http", "https") or not _is_safe_public_host(np.hostname or ""):
+                    raise urllib.error.URLError("Unsafe redirect target")
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        opener = urllib.request.build_opener(_SafeRedirectHandler())
         req = urllib.request.Request(
             url,
             headers={"User-Agent": "SherexBot/1.0 (+https://concordio-t5ld.onrender.com)"},
         )
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
+        with opener.open(req, timeout=2.5) as resp:
             ctype = resp.headers.get("Content-Type", "")
             if "text/html" not in ctype.lower():
                 return {"url": url, "title": parsed.hostname, "description": ""}
@@ -2044,8 +2054,8 @@ async def get_link_preview(
         return {
             "url": url,
             "site": parsed.hostname,
-            "title": (title_m.group(1).strip() if title_m else parsed.hostname)[:140],
-            "description": (desc_m.group(1).strip() if desc_m else "")[:240],
+            "title": _html.unescape(title_m.group(1).strip() if title_m else parsed.hostname)[:140],
+            "description": _html.unescape(desc_m.group(1).strip() if desc_m else "")[:240],
         }
 
     try:
@@ -2421,7 +2431,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                     if len(parts) != 3 or user_id not in (parts[1], parts[2]):
                         continue
                     peer_id = parts[2] if parts[1] == user_id else parts[1]
-                    if not are_friends(user_id, peer_id):
+                    if not await asyncio.to_thread(are_friends, user_id, peer_id):
                         continue
                 else:
                     with db_session() as conn:
@@ -2506,17 +2516,28 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
 
             elif ev_type == "dm_call_signal":
                 target_id = data.get("target_user_id")
-                if target_id and are_friends(user_id, target_id):
-                    await manager.send_to_user(
-                        target_id,
-                        {
-                            "type": "dm_call_signal",
-                            "from_user_id": user_id,
-                            "from_user": serialize_user(user),
-                            "action": data.get("action"),
-                            "data": data.get("data"),
-                        },
-                    )
+                if target_id:
+                    def _can_call_dm():
+                        if not are_friends(user_id, target_id):
+                            return False
+                        with db_session() as conn:
+                            blk = conn.execute(
+                                "SELECT 1 FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+                                (user_id, target_id, target_id, user_id),
+                            ).fetchone()
+                        return not bool(blk)
+
+                    if await asyncio.to_thread(_can_call_dm):
+                        await manager.send_to_user(
+                            target_id,
+                            {
+                                "type": "dm_call_signal",
+                                "from_user_id": user_id,
+                                "from_user": serialize_user(user),
+                                "action": data.get("action"),
+                                "data": data.get("data"),
+                            },
+                        )
 
     except WebSocketDisconnect:
         pass
