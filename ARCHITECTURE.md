@@ -11,6 +11,7 @@ Guia rápido de consulta para localizar qualquer módulo, rota, evento ou compon
 - `requirements.txt` — Dependências Python (`pywebview` restrito a `win32`).
 - `desktop/app.py` — App desktop leve (`pywebview`).
 - `tests/test_smoke.py` — Testes integrados de API, segurança, limpeza e WebSocket.
+- `.github/workflows/ci.yml` — GitHub Actions CI rodando `test_smoke.py` a cada push/PR na `main`.
 - `.local_tests/` — Pasta ignorada no Git para scripts temporários de teste.
 
 ---
@@ -54,7 +55,10 @@ Guia rápido de consulta para localizar qualquer módulo, rota, evento ou compon
 - **`frontend/js/sounds.js`** — Efeitos sonoros sintetizados via Web Audio API (`join`, `leave`, `mute`, `unmute`, `message`, `ring`).
 - **`frontend/js/api.js`** — Cliente REST com Bearer token e `err.status` (só desloga em `401`).
 - **`frontend/js/rtc.js`** — `RtcManager`: WebRTC P2P mesh, presets de live (`720p30`..`1080p60`), webcam, volume 0–200% via `GainNode`, dispositivos de áudio e Push-to-Talk.
-- **`frontend/js/app.js`** — Controlador SPA: roteamento (`/`, `/login`, `/app`, `?invite=`), UI otimista `0ms`, cache de canais, reconexão WS + auto-rejoin de voz, busca (`Ctrl+F`), dropdown/context menu, card de perfil, configurações separadas de Usuário e Servidor.
+- **`frontend/js/state.js`** — Estado global (`state`), registro de callbacks (`ui`), instância WebRTC (`rtc`), `wsSend` e helpers de formatação/Markdown/gavetas/modais.
+- **`frontend/js/ui_voice.js`** — Salas de voz, chamada privada DM (`startDmCall`, `openIncomingCallModal`), webcam, transmissão de tela e controles de áudio.
+- **`frontend/js/ui_settings.js`** — Telas separadas de Configurações de Usuário (`openSettingsModal`), Configurações do Servidor (`openServerSettingsModal`) e popover de perfil (`toggleProfilePopover`).
+- **`frontend/js/app.js`** — Controlador SPA: roteamento (`/`, `/login`, `/app`, `?invite=`), UI otimista `0ms`, cache de canais, reconexão WS + auto-rejoin de voz, busca (`Ctrl+F`), dropdown/context menu e card de perfil.
 
 ---
 
