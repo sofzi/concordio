@@ -621,27 +621,41 @@ async function enterApp() {
     }
   }
 
-  const [servers, friendsData] = await Promise.all([api.getServers(), api.getFriends()]);
+  connectWebSocket();
+
+  const msgPromise =
+    state.viewMode === "server" && state.activeChannelId
+      ? api.getChannelMessages(state.activeChannelId).catch(() => null)
+      : state.viewMode === "home" && state.activeDmUserId
+      ? api.getDmMessages(state.activeDmUserId).catch(() => null)
+      : Promise.resolve([]);
+
+  const [servers, friendsData, initMsgs] = await Promise.all([
+    api.getServers(),
+    api.getFriends(),
+    msgPromise,
+  ]);
   state.servers = servers;
   state.friendsData = friendsData;
 
-  if (state.viewMode === "server" && state.activeChannelId) {
-    try {
-      state.messages = await api.getChannelMessages(state.activeChannelId);
-    } catch {
+  if (initMsgs === null) {
+    if (state.viewMode === "server") {
       state.viewMode = "home";
       state.activeServerId = null;
       state.activeChannelId = null;
-    }
-  } else if (state.viewMode === "home" && state.activeDmUserId) {
-    try {
-      state.messages = await api.getDmMessages(state.activeDmUserId);
-    } catch {
+    } else {
       state.activeDmUserId = null;
+    }
+    state.messages = [];
+  } else {
+    state.messages = initMsgs;
+    if (state.viewMode === "server" && state.activeChannelId) {
+      setBoundedCache(state.messageCache, `ch:${state.activeChannelId}`, initMsgs, 30);
+    } else if (state.viewMode === "home" && state.activeDmUserId) {
+      setBoundedCache(state.messageCache, `dm:${state.activeDmUserId}`, initMsgs, 30);
     }
   }
 
-  connectWebSocket();
   renderAll();
 }
 

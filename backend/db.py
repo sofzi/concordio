@@ -37,7 +37,8 @@ def _get_pg_pool() -> Any:
                 min_size=1,
                 max_size=8,
                 open=True,
-                check=ConnectionPool.check_connection,
+                max_idle=120,
+                max_lifetime=1800,
                 kwargs={"row_factory": dict_row, "prepare_threshold": 0},
             )
     return _pg_pool
