@@ -272,7 +272,7 @@ function upsertIncomingMessage(msg) {
     state.messages.push(msg);
     const box = $("chat-messages");
     if (box && box.querySelector(".msg-group")) {
-      const wasNear = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+      const wasNear = box.scrollHeight - box.scrollTop - box.clientHeight < 280;
       const isDm = state.viewMode === "home";
       const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
       const isSrvOwner = srv && srv.owner_id === state.user.id;

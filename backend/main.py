@@ -412,6 +412,13 @@ async def register(payload: RegisterRequest, request: Request) -> dict:
             ),
         )
         ensure_default_hub_and_join(conn, user_id)
+        hub_row = conn.execute("SELECT id FROM servers WHERE invite_code = 'SHEREX'").fetchone()
+
+    if hub_row:
+        await manager.broadcast_to_users(
+            get_server_member_ids(hub_row["id"]),
+            {"type": "server_updated", "server_id": hub_row["id"]},
+        )
 
     user = get_user_by_id(user_id)
     token = create_access_token(user_id)
