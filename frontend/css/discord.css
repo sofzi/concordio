@@ -2023,7 +2023,9 @@ button {
 .fs-settings-sidebar {
   flex: 1 0 218px;
   display: flex;
+  flex-direction: row;
   justify-content: flex-end;
+  align-items: flex-start;
   padding: 60px 8px 60px 20px;
   width: auto;
 }
@@ -2037,6 +2039,7 @@ button {
 
 .fs-settings-main {
   flex: 1 1 800px;
+  align-items: flex-start;
   padding: 60px 40px 80px;
 }
 
