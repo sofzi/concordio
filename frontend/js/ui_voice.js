@@ -110,41 +110,54 @@ export function renderVoiceStage() {
   }
 
   const grid = $("voice-grid");
-  grid.innerHTML = "";
+  const streams = rtc.getScreenStreams();
+  const activeVideoKeys = new Set(streams.map((s) => `${s.userId}:${s.kind}:${s.stream.id}`));
 
-  for (const scr of rtc.getScreenStreams()) {
+  // Remove stale video tiles and participant avatar tiles without destroying active <video> streams
+  grid.querySelectorAll("[data-video-tile-key]").forEach((el) => {
+    if (!activeVideoKeys.has(el.dataset.videoTileKey)) el.remove();
+  });
+  grid.querySelectorAll("[data-participant-tile]").forEach((el) => el.remove());
+
+  for (const scr of streams) {
+    const key = `${scr.userId}:${scr.kind}:${scr.stream.id}`;
     const owner = participants.find((p) => p.user_id === scr.userId);
-    const tile = document.createElement("div");
-    tile.className = `voice-tile ${scr.kind === "camera" ? "" : "screen-tile"}`;
-    const video = document.createElement("video");
-    video.autoplay = true;
-    video.playsInline = true;
-    video.muted = scr.isLocal;
-    video.srcObject = scr.stream;
-    tile.appendChild(video);
+    let tile = grid.querySelector(`[data-video-tile-key="${key}"]`);
+    if (!tile) {
+      tile = document.createElement("div");
+      tile.dataset.videoTileKey = key;
+      tile.className = `voice-tile ${scr.kind === "camera" ? "" : "screen-tile"}`;
+      const video = document.createElement("video");
+      video.autoplay = true;
+      video.playsInline = true;
+      video.muted = scr.isLocal;
+      video.srcObject = scr.stream;
+      tile.appendChild(video);
 
-    const label = document.createElement("div");
-    label.className = "voice-tile-name icon-inline";
-    label.innerHTML = `${scr.kind === "camera" ? icons.camera : icons.screen} <span>${scr.kind === "camera" ? "Câmera" : "Live"} de ${escapeHtml(owner ? owner.display_name : "Usuário")}</span>`;
-    tile.appendChild(label);
+      const label = document.createElement("div");
+      label.className = "voice-tile-name icon-inline";
+      label.innerHTML = `${scr.kind === "camera" ? icons.camera : icons.screen} <span>${scr.kind === "camera" ? "Câmera" : "Live"} de ${escapeHtml(owner ? owner.display_name : "Usuário")}</span>`;
+      tile.appendChild(label);
 
-    const actions = document.createElement("div");
-    actions.className = "voice-tile-actions";
-    const fsBtn = document.createElement("button");
-    fsBtn.type = "button";
-    fsBtn.className = "btn-ghost btn-sm icon-inline";
-    fsBtn.innerHTML = `${icons.fullscreen} <span>Tela cheia</span>`;
-    fsBtn.onclick = () => {
-      if (tile.requestFullscreen) tile.requestFullscreen().catch(() => {});
-    };
-    actions.appendChild(fsBtn);
-    tile.appendChild(actions);
+      const actions = document.createElement("div");
+      actions.className = "voice-tile-actions";
+      const fsBtn = document.createElement("button");
+      fsBtn.type = "button";
+      fsBtn.className = "btn-ghost btn-sm icon-inline";
+      fsBtn.innerHTML = `${icons.fullscreen} <span>Tela cheia</span>`;
+      fsBtn.onclick = () => {
+        if (tile.requestFullscreen) tile.requestFullscreen().catch(() => {});
+      };
+      actions.appendChild(fsBtn);
+      tile.appendChild(actions);
 
-    grid.appendChild(tile);
+      grid.prepend(tile);
+    }
   }
 
   for (const p of participants) {
     const tile = document.createElement("div");
+    tile.dataset.participantTile = p.user_id;
     tile.className = `voice-tile ${p.speaking ? "speaking" : ""}`;
     tile.innerHTML = `
       <div class="voice-tile-avatar" style="background:${escapeHtml(p.avatar_color)}">${escapeHtml(initials(p.display_name))}</div>

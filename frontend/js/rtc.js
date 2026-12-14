@@ -51,6 +51,8 @@ export class RtcManager {
     this.peerVolumes = new Map();
 
     this._audioCtx = null;
+    this._sharedOutCtx = null;
+    this._pendingIce = new Map();
     this._vadTimer = null;
     this._lastSpeaking = false;
   }
@@ -93,6 +95,9 @@ export class RtcManager {
       this.localAudioStream = await navigator.mediaDevices.getUserMedia({
         audio: audioConstraints,
         video: false,
+      });
+      this.localAudioStream.getAudioTracks().forEach((t) => {
+        if ("contentHint" in t) t.contentHint = "speech";
       });
       this.applyMuteState();
       this._startVoiceActivityDetection();
@@ -162,9 +167,19 @@ export class RtcManager {
     this.remoteStreams.clear();
 
     for (const g of this.peerGains.values()) {
-      g.ctx.close().catch(() => {});
+      try {
+        g.source.disconnect();
+        g.gainNode.disconnect();
+      } catch {
+        // Ignore
+      }
     }
     this.peerGains.clear();
+    if (this._sharedOutCtx) {
+      this._sharedOutCtx.close().catch(() => {});
+      this._sharedOutCtx = null;
+    }
+    this._pendingIce.clear();
 
     for (const audio of this.audioElements.values()) {
       audio.srcObject = null;
@@ -256,6 +271,9 @@ export class RtcManager {
 
     const videoTrack = stream.getVideoTracks()[0];
     if (videoTrack) {
+      if ("contentHint" in videoTrack) {
+        videoTrack.contentHint = preset.frameRate >= 60 ? "motion" : "detail";
+      }
       videoTrack.onended = () => {
         this.stopScreenShare(true);
       };
@@ -265,7 +283,7 @@ export class RtcManager {
       for (const track of stream.getTracks()) {
         const sender = pc.addTrack(track, stream);
         if (track.kind === "video") {
-          await this._applyVideoBitrate(sender, preset.maxBitrate);
+          await this._applyVideoBitrate(sender, preset.maxBitrate, preset.frameRate);
         }
       }
       await this._createAndSendOffer(peerId, pc);
@@ -275,13 +293,15 @@ export class RtcManager {
     return true;
   }
 
-  async _applyVideoBitrate(sender, maxBitrate) {
+  async _applyVideoBitrate(sender, maxBitrate, frameRate = 30) {
     try {
       const params = sender.getParameters();
       if (!params.encodings || params.encodings.length === 0) {
         params.encodings = [{}];
       }
       params.encodings[0].maxBitrate = maxBitrate;
+      params.encodings[0].maxFramerate = frameRate;
+      params.degradationPreference = frameRate >= 60 ? "maintain-framerate" : "balanced";
       await sender.setParameters(params);
     } catch {
       // Some browsers restrict setParameters before negotiation completes
@@ -374,18 +394,46 @@ export class RtcManager {
     }
   }
 
+  async _flushPendingIce(peerId, pc) {
+    const queued = this._pendingIce.get(peerId);
+    if (!queued || !queued.length) return;
+    this._pendingIce.delete(peerId);
+    for (const cand of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(cand));
+      } catch {
+        // Ignore stale candidate
+      }
+    }
+  }
+
   async handleSignal({ from_user_id, signal_type, data }) {
     if (!this.channelId) return;
     const pc = this._getOrCreatePeer(from_user_id);
 
     if (signal_type === "offer") {
+      const polite = String(this.myUserId) > String(from_user_id);
+      if (pc.signalingState !== "stable") {
+        if (!polite) return;
+        await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
+      }
       await pc.setRemoteDescription(new RTCSessionDescription(data));
+      await this._flushPendingIce(from_user_id, pc);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       this.sendSignal(from_user_id, "answer", pc.localDescription);
     } else if (signal_type === "answer") {
-      await pc.setRemoteDescription(new RTCSessionDescription(data));
+      if (pc.signalingState === "have-local-offer") {
+        await pc.setRemoteDescription(new RTCSessionDescription(data));
+        await this._flushPendingIce(from_user_id, pc);
+      }
     } else if (signal_type === "ice" && data) {
+      if (!pc.remoteDescription || !pc.remoteDescription.type) {
+        const list = this._pendingIce.get(from_user_id) || [];
+        list.push(data);
+        this._pendingIce.set(from_user_id, list);
+        return;
+      }
       try {
         await pc.addIceCandidate(new RTCIceCandidate(data));
       } catch (err) {
@@ -403,7 +451,7 @@ export class RtcManager {
       list.push({ userId: this.myUserId, stream: this.localCameraStream, isLocal: true, kind: "camera" });
     }
     for (const [peerId, stream] of this.remoteStreams.entries()) {
-      if (stream.getVideoTracks().length > 0) {
+      if (stream.getVideoTracks().some((t) => t.readyState === "live")) {
         list.push({ userId: peerId, stream, isLocal: false, kind: "video" });
       }
     }
@@ -413,7 +461,7 @@ export class RtcManager {
   _getOrCreatePeer(peerId) {
     if (this.peers.has(peerId)) return this.peers.get(peerId);
 
-    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers, iceCandidatePoolSize: 2 });
     this.peers.set(peerId, pc);
 
     if (this.localAudioStream) {
@@ -449,6 +497,9 @@ export class RtcManager {
       ev.track.onended = () => {
         this.onScreenStreamsChanged();
       };
+      stream.onremovetrack = () => {
+        this.onScreenStreamsChanged();
+      };
       this.onScreenStreamsChanged();
     };
 
@@ -473,22 +524,29 @@ export class RtcManager {
         audio.setSinkId(this.outputDeviceId).catch(() => {});
       }
     }
+    // Always bind srcObject + play so Chromium pumps the WebRTC jitter buffer
+    audio.srcObject = stream;
+    audio.play().catch(() => {});
 
-    // Use Web Audio GainNode to allow 0%-200% per-user volume
+    // Use a single shared Web Audio GainNode to allow 0%-200% per-user volume
     try {
       if (!this.peerGains.has(peerId)) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        const gCtx = new AudioCtx();
-        const source = gCtx.createMediaStreamSource(stream);
-        const gainNode = gCtx.createGain();
+        if (!this._sharedOutCtx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this._sharedOutCtx = new AudioCtx();
+        }
+        if (this._sharedOutCtx.state === "suspended") {
+          this._sharedOutCtx.resume().catch(() => {});
+        }
+        const source = this._sharedOutCtx.createMediaStreamSource(stream);
+        const gainNode = this._sharedOutCtx.createGain();
         gainNode.gain.value = this.deafened ? 0 : this.getPeerVolume(peerId) / 100;
         source.connect(gainNode);
-        gainNode.connect(gCtx.destination);
-        this.peerGains.set(peerId, { ctx: gCtx, source, gainNode });
+        gainNode.connect(this._sharedOutCtx.destination);
+        this.peerGains.set(peerId, { ctx: this._sharedOutCtx, source, gainNode });
         audio.muted = true; // Output handled by GainNode
       }
     } catch {
-      audio.srcObject = stream;
       audio.muted = this.deafened;
     }
   }
@@ -510,9 +568,15 @@ export class RtcManager {
     this.remoteStreams.delete(peerId);
     const g = this.peerGains.get(peerId);
     if (g) {
-      g.ctx.close().catch(() => {});
+      try {
+        g.source.disconnect();
+        g.gainNode.disconnect();
+      } catch {
+        // Ignore
+      }
       this.peerGains.delete(peerId);
     }
+    this._pendingIce.delete(peerId);
     const audio = this.audioElements.get(peerId);
     if (audio) {
       audio.srcObject = null;
