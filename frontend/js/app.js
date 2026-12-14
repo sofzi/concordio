@@ -245,7 +245,7 @@ async function handleWsEvent(data) {
         const idx = state.friendsData[listKey].findIndex((f) => f.id === u.id);
         if (idx !== -1) state.friendsData[listKey][idx] = { ...state.friendsData[listKey][idx], ...u };
       }
-      renderSidebar();
+      if (state.viewMode === "home") renderSidebar();
       renderMembersSidebar();
       if (state.viewMode === "home" && !state.activeDmUserId) renderMainBody();
       break;

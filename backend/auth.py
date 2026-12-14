@@ -103,6 +103,8 @@ def get_user_by_id(user_id: str) -> Optional[dict]:
     if not row:
         return None
     user_dict = dict(row)
+    if len(_USER_CACHE) >= 500:
+        _USER_CACHE.pop(next(iter(_USER_CACHE)), None)
     _USER_CACHE[user_id] = (now, user_dict)
     return dict(user_dict)
 

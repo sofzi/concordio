@@ -266,15 +266,23 @@ class SherexSmokeTest(unittest.TestCase):
         )
         self.assertEqual(bad_upload.status_code, 400)
 
+        # Fake image magic bytes must be rejected
+        fake_png = self.client.post(
+            "/api/upload",
+            files={"file": ("fake.png", b"NOT_A_PNG", "image/png")},
+            headers=headers,
+        )
+        self.assertEqual(fake_png.status_code, 400)
+
         # Old avatar file is removed when replaced
         up1 = self.client.post(
             "/api/upload",
-            files={"file": ("a1.png", b"PNGDATA1", "image/png")},
+            files={"file": ("a1.png", b"\x89PNG\r\n\x1a\nPNGDATA1", "image/png")},
             headers=headers,
         ).json()
         up2 = self.client.post(
             "/api/upload",
-            files={"file": ("a2.png", b"PNGDATA2", "image/png")},
+            files={"file": ("a2.png", b"\x89PNG\r\n\x1a\nPNGDATA2", "image/png")},
             headers=headers,
         ).json()
         self.client.patch("/api/auth/me", json={"avatar_url": up1["url"]}, headers=headers)

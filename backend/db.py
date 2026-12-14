@@ -221,6 +221,15 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_dm_pair_time
                 ON dm_messages(sender_id, receiver_id, created_at);
 
+            CREATE INDEX IF NOT EXISTS idx_dm_receiver_time
+                ON dm_messages(receiver_id, created_at);
+
+            CREATE INDEX IF NOT EXISTS idx_server_members_user
+                ON server_members(user_id);
+
+            CREATE INDEX IF NOT EXISTS idx_friendships_friend
+                ON friendships(friend_id);
+
             CREATE TABLE IF NOT EXISTS message_reactions (
                 message_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,

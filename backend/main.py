@@ -99,6 +99,10 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def effective_status(user_row: dict) -> str:
     """Return user's visible status based on WebSocket connectivity and preference."""
     if not manager.is_online(user_row["id"]) or user_row.get("status") == "invisible":
@@ -685,7 +689,7 @@ async def search_dm_messages(
         raise HTTPException(
             status_code=403, detail="Você só pode buscar DMs de amigos adicionados."
         )
-    pattern = f"%{q.strip()}%"
+    pattern = f"%{_escape_like(q.strip())}%"
     with db_session() as conn:
         rows = conn.execute(
             """
@@ -694,7 +698,7 @@ async def search_dm_messages(
             JOIN users u ON u.id = m.sender_id
             WHERE ((m.sender_id = ? AND m.receiver_id = ?)
                 OR (m.sender_id = ? AND m.receiver_id = ?))
-              AND LOWER(m.content) LIKE LOWER(?)
+              AND LOWER(m.content) LIKE LOWER(?) ESCAPE '\\'
             ORDER BY m.created_at DESC
             LIMIT 40
             """,
@@ -1166,7 +1170,7 @@ async def search_channel_messages(
     q: str = Query(..., min_length=1, max_length=100),
     current_user: dict = Depends(get_current_user),
 ) -> List[dict]:
-    pattern = f"%{q.strip()}%"
+    pattern = f"%{_escape_like(q.strip())}%"
     with db_session() as conn:
         ch = conn.execute(
             "SELECT server_id FROM channels WHERE id = ?", (channel_id,)
@@ -1184,7 +1188,7 @@ async def search_channel_messages(
             SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_url
             FROM messages m
             JOIN users u ON u.id = m.author_id
-            WHERE m.channel_id = ? AND LOWER(m.content) LIKE LOWER(?)
+            WHERE m.channel_id = ? AND LOWER(m.content) LIKE LOWER(?) ESCAPE '\\'
             ORDER BY m.created_at DESC
             LIMIT 40
             """,
@@ -1928,7 +1932,7 @@ async def delete_server(server_id: str, current_user: dict = Depends(get_current
 @app.get("/api/mentions")
 async def list_recent_mentions(current_user: dict = Depends(get_current_user)) -> List[dict]:
     uid = current_user["id"]
-    pattern = f"%@{current_user['username']}%"
+    pattern = f"%@{_escape_like(current_user['username'])}%"
     with db_session() as conn:
         rows = conn.execute(
             """
@@ -1941,7 +1945,7 @@ async def list_recent_mentions(current_user: dict = Depends(get_current_user)) -
             JOIN servers s ON s.id = c.server_id
             JOIN server_members sm ON sm.server_id = s.id AND sm.user_id = ?
             JOIN users u ON u.id = m.author_id
-            WHERE m.author_id != ? AND LOWER(m.content) LIKE LOWER(?)
+            WHERE m.author_id != ? AND LOWER(m.content) LIKE LOWER(?) ESCAPE '\\'
             ORDER BY m.created_at DESC
             LIMIT 30
             """,
@@ -2074,12 +2078,15 @@ async def upload_file(
     unique_name = f"{uuid.uuid4().hex[:12]}{ext}"
     dest = UPLOADS_DIR / unique_name
     total = 0
+    head = b""
     try:
         with dest.open("wb") as buffer:
             while True:
                 chunk = await file.read(64 * 1024)
                 if not chunk:
                     break
+                if not head:
+                    head = chunk[:16]
                 total += len(chunk)
                 if total > MAX_UPLOAD_BYTES:
                     raise HTTPException(
@@ -2087,6 +2094,15 @@ async def upload_file(
                         detail="Arquivo muito grande (limite de 10 MB).",
                     )
                 buffer.write(chunk)
+        if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+            valid_img = (
+                (ext == ".png" and head.startswith(b"\x89PNG\r\n\x1a\n"))
+                or (ext in (".jpg", ".jpeg") and head.startswith(b"\xff\xd8\xff"))
+                or (ext == ".gif" and head[:6] in (b"GIF87a", b"GIF89a"))
+                or (ext == ".webp" and head.startswith(b"RIFF") and head[8:12] == b"WEBP")
+            )
+            if not valid_img:
+                raise HTTPException(status_code=400, detail="Arquivo de imagem inválido.")
     except Exception:
         if dest.exists():
             dest.unlink(missing_ok=True)
