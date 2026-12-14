@@ -2252,6 +2252,22 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
                 if left_ch:
                     await broadcast_voice_channel(left_ch, participants)
 
+            elif ev_type == "voice_mod":
+                target_uid = data.get("target_user_id")
+                action = data.get("action")
+                ch_id = data.get("channel_id")
+                if target_uid and ch_id and action in ("mute", "kick"):
+                    with db_session() as conn:
+                        row = conn.execute(
+                            "SELECT s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = ?",
+                            (ch_id,),
+                        ).fetchone()
+                    if row and row["owner_id"] == user_id:
+                        await manager.send_to_user(
+                            target_uid,
+                            {"type": "voice_mod", "action": action, "by": user["display_name"]},
+                        )
+
             elif ev_type == "voice_state":
                 ch_id, participants = manager.update_voice_state(
                     user_id,

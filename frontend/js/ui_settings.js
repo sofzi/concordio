@@ -386,10 +386,29 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
 export async function openSettingsModal(initialTab = "account") {
   let inputs = [];
   let outputs = [];
+  let cameras = [];
+  let micTestStream = null;
+  let micTestCtx = null;
+  let micTestRaf = 0;
+
+  const stopMicTest = () => {
+    if (micTestRaf) cancelAnimationFrame(micTestRaf);
+    micTestRaf = 0;
+    if (micTestStream) {
+      micTestStream.getTracks().forEach((t) => t.stop());
+      micTestStream = null;
+    }
+    if (micTestCtx) {
+      micTestCtx.close().catch(() => {});
+      micTestCtx = null;
+    }
+  };
+
   try {
     const devs = await navigator.mediaDevices.enumerateDevices();
     inputs = devs.filter((d) => d.kind === "audioinput");
     outputs = devs.filter((d) => d.kind === "audiooutput");
+    cameras = devs.filter((d) => d.kind === "videoinput");
   } catch {
     // Permission not granted yet
   }
@@ -431,7 +450,10 @@ export async function openSettingsModal(initialTab = "account") {
     `;
     fs.classList.remove("hidden");
 
-    $("close-settings-x").addEventListener("click", closeFullscreenSettings);
+    $("close-settings-x").addEventListener("click", () => {
+      stopMicTest();
+      closeFullscreenSettings();
+    });
     $("logout-btn").addEventListener("click", () => {
       leaveVoiceChannel();
       setToken("");
@@ -450,6 +472,7 @@ export async function openSettingsModal(initialTab = "account") {
     });
     fs.querySelectorAll("[data-stab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        stopMicTest();
         activeTab = btn.dataset.stab;
         renderSettingsModal();
       });
@@ -714,11 +737,41 @@ export async function openSettingsModal(initialTab = "account") {
               </select>
             </div>
           </div>
-          <div class="form-group">
-            <label>QUALIDADE PADRÃO DA LIVE</label>
-            <select id="set-live-quality">
-              ${Object.entries(SCREEN_QUALITY_PRESETS).map(([k, v]) => `<option value="${k}" ${state.liveQuality === k ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("")}
-            </select>
+          <div class="dc-grid-2">
+            <div class="form-group">
+              <label>CÂMERA (VÍDEO)</label>
+              <select id="set-video-in">
+                <option value="">Padrão do sistema</option>
+                ${cameras.map((d) => `<option value="${escapeHtml(d.deviceId)}" ${rtc.videoDeviceId === d.deviceId ? "selected" : ""}>${escapeHtml(d.label || "Câmera")}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group">
+              <label>QUALIDADE PADRÃO DA LIVE</label>
+              <select id="set-live-quality">
+                ${Object.entries(SCREEN_QUALITY_PRESETS).map(([k, v]) => `<option value="${k}" ${state.liveQuality === k ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <div class="dc-account-fields" style="margin:0 0 16px;padding:12px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+              <span style="font-size:12px;font-weight:700;color:var(--text-muted)">TESTE DE MICROFONE</span>
+              <button type="button" id="mic-test-btn" class="btn-blurple btn-sm">Testar Microfone</button>
+            </div>
+            <div style="height:8px;border-radius:4px;background:var(--bg-tertiary);overflow:hidden">
+              <div id="mic-test-bar" style="height:100%;width:0%;background:var(--green);transition:width 0.06s linear"></div>
+            </div>
+          </div>
+          <div class="dc-switch-row">
+            <div><div style="font-weight:600">Supressão de Ruído</div><div style="font-size:12px;color:var(--text-muted)">Reduz teclado, ventilador e ruído ambiente (WebRTC nativo).</div></div>
+            ${renderSwitch("set-noise-supp", rtc.noiseSuppression)}
+          </div>
+          <div class="dc-switch-row">
+            <div><div style="font-weight:600">Cancelamento de Eco</div><div style="font-size:12px;color:var(--text-muted)">Evita retorno do áudio dos outros participantes.</div></div>
+            ${renderSwitch("set-echo-cancel", rtc.echoCancellation)}
+          </div>
+          <div class="dc-switch-row">
+            <div><div style="font-weight:600">Controle Automático de Ganho (AGC)</div><div style="font-size:12px;color:var(--text-muted)">Nivela automaticamente o volume do microfone.</div></div>
+            ${renderSwitch("set-agc", rtc.autoGainControl)}
           </div>
           <div class="dc-switch-row">
             <div>
@@ -737,6 +790,45 @@ export async function openSettingsModal(initialTab = "account") {
         </form>
       `;
       $("test-sound-btn").addEventListener("click", () => sounds.join());
+      $("mic-test-btn").addEventListener("click", async () => {
+        const btn = $("mic-test-btn");
+        const bar = $("mic-test-bar");
+        if (micTestStream) {
+          stopMicTest();
+          btn.textContent = "Testar Microfone";
+          if (bar) bar.style.width = "0%";
+          return;
+        }
+        try {
+          const devId = $("set-audio-in").value;
+          micTestStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: $("set-echo-cancel").checked,
+              noiseSuppression: $("set-noise-supp").checked,
+              autoGainControl: $("set-agc").checked,
+              ...(devId ? { deviceId: { exact: devId } } : {}),
+            },
+            video: false,
+          });
+          micTestCtx = new (window.AudioContext || window.webkitAudioContext)();
+          const src = micTestCtx.createMediaStreamSource(micTestStream);
+          const analyser = micTestCtx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          btn.textContent = "Parar Teste";
+          const tick = () => {
+            if (!micTestStream || !$("mic-test-bar")) return;
+            analyser.getByteFrequencyData(data);
+            const avg = data.reduce((a, b) => a + b, 0) / data.length;
+            $("mic-test-bar").style.width = `${Math.min(100, Math.round((avg / 70) * 100))}%`;
+            micTestRaf = requestAnimationFrame(tick);
+          };
+          tick();
+        } catch {
+          showToast("Permita o acesso ao microfone para testar.", "error");
+        }
+      });
       $("record-ptt-btn").addEventListener("click", () => {
         const btn = $("record-ptt-btn");
         btn.textContent = "Pressione...";
@@ -752,6 +844,7 @@ export async function openSettingsModal(initialTab = "account") {
       });
       $("tab-voice-form").addEventListener("submit", async (e) => {
         e.preventDefault();
+        stopMicTest();
         const ptt = $("set-ptt").checked;
         state.pttEnabled = ptt;
         localStorage.setItem("sherex_ptt", ptt ? "1" : "0");
@@ -759,6 +852,12 @@ export async function openSettingsModal(initialTab = "account") {
         state.liveQuality = $("set-live-quality").value;
         localStorage.setItem("sherex_live_quality", state.liveQuality);
         rtc.screenQuality = state.liveQuality;
+        rtc.setVideoDevice($("set-video-in").value);
+        await rtc.setAudioProcessing({
+          echoCancellation: $("set-echo-cancel").checked,
+          noiseSuppression: $("set-noise-supp").checked,
+          autoGainControl: $("set-agc").checked,
+        });
         await rtc.setInputDevice($("set-audio-in").value);
         await rtc.setOutputDevice($("set-audio-out").value);
         renderVoiceStage();

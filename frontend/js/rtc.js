@@ -34,6 +34,10 @@ export class RtcManager {
     this.pttActive = false;
     this.inputDeviceId = localStorage.getItem("sherex_input_device") || "";
     this.outputDeviceId = localStorage.getItem("sherex_output_device") || "";
+    this.videoDeviceId = localStorage.getItem("sherex_video_device") || "";
+    this.echoCancellation = localStorage.getItem("sherex_echo") !== "0";
+    this.noiseSuppression = localStorage.getItem("sherex_noise") !== "0";
+    this.autoGainControl = localStorage.getItem("sherex_agc") !== "0";
 
     // peerId -> RTCPeerConnection
     this.peers = new Map();
@@ -79,9 +83,9 @@ export class RtcManager {
   async _acquireMic() {
     try {
       const audioConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        echoCancellation: this.echoCancellation,
+        noiseSuppression: this.noiseSuppression,
+        autoGainControl: this.autoGainControl,
       };
       if (this.inputDeviceId) {
         audioConstraints.deviceId = { exact: this.inputDeviceId };
@@ -126,6 +130,23 @@ export class RtcManager {
       if (typeof audio.setSinkId === "function" && this.outputDeviceId) {
         audio.setSinkId(this.outputDeviceId).catch(() => {});
       }
+    }
+  }
+
+  setVideoDevice(deviceId) {
+    this.videoDeviceId = deviceId || "";
+    localStorage.setItem("sherex_video_device", this.videoDeviceId);
+  }
+
+  async setAudioProcessing({ echoCancellation, noiseSuppression, autoGainControl }) {
+    this.echoCancellation = Boolean(echoCancellation);
+    this.noiseSuppression = Boolean(noiseSuppression);
+    this.autoGainControl = Boolean(autoGainControl);
+    localStorage.setItem("sherex_echo", this.echoCancellation ? "1" : "0");
+    localStorage.setItem("sherex_noise", this.noiseSuppression ? "1" : "0");
+    localStorage.setItem("sherex_agc", this.autoGainControl ? "1" : "0");
+    if (this.channelId) {
+      await this.setInputDevice(this.inputDeviceId);
     }
   }
 
@@ -291,8 +312,16 @@ export class RtcManager {
   async startCamera() {
     if (!this.channelId) return false;
     if (this.localCameraStream) return true;
+    const videoConstraints = {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      frameRate: { ideal: 30 },
+    };
+    if (this.videoDeviceId) {
+      videoConstraints.deviceId = { exact: this.videoDeviceId };
+    }
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      video: videoConstraints,
       audio: false,
     });
     this.localCameraStream = stream;

@@ -161,6 +161,30 @@ export function renderVoiceStage() {
         rtc.setPeerVolume(p.user_id, e.target.value);
       });
       tile.appendChild(volWrap);
+
+      const activeSrv = state.servers.find((s) =>
+        s.channels.some((c) => c.id === state.voiceChannelId)
+      );
+      if (activeSrv && activeSrv.owner_id === state.user.id) {
+        const modRow = document.createElement("div");
+        modRow.style.cssText = "display:flex;gap:6px;margin-top:6px";
+        modRow.innerHTML = `
+          <button type="button" class="btn-ghost btn-sm" data-vmod="mute">Mutar</button>
+          <button type="button" class="btn-danger btn-sm" data-vmod="kick">Desconectar</button>
+        `;
+        modRow.querySelectorAll("[data-vmod]").forEach((btn) => {
+          btn.onclick = () => {
+            wsSend({
+              type: "voice_mod",
+              channel_id: state.voiceChannelId,
+              target_user_id: p.user_id,
+              action: btn.dataset.vmod,
+            });
+            showToast(btn.dataset.vmod === "mute" ? "Membro mutado na call." : "Membro desconectado da call.", "info");
+          };
+        });
+        tile.appendChild(modRow);
+      }
     }
 
     grid.appendChild(tile);

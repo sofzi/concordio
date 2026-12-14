@@ -123,9 +123,14 @@ function connectWebSocket() {
         deafened: state.deafened,
       });
     }
+    if (ws.readyState === WebSocket.OPEN) {
+      state._lastPingAt = performance.now();
+      ws.send(JSON.stringify({ type: "ping" }));
+    }
     if (_wsHeartbeatTimer) clearInterval(_wsHeartbeatTimer);
     _wsHeartbeatTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
+        state._lastPingAt = performance.now();
         ws.send(JSON.stringify({ type: "ping" }));
       }
     }, 20000);
@@ -133,7 +138,14 @@ function connectWebSocket() {
 
   ws.onmessage = async (ev) => {
     const data = JSON.parse(ev.data);
-    if (data.type === "pong") return;
+    if (data.type === "pong") {
+      if (state._lastPingAt) {
+        state.wsPingMs = Math.max(1, Math.round(performance.now() - state._lastPingAt));
+        const lbl = document.querySelector(".voice-connected-label");
+        if (lbl && state.voiceChannelId) lbl.textContent = `Voz conectada • ${state.wsPingMs} ms`;
+      }
+      return;
+    }
     await handleWsEvent(data);
   };
 
@@ -367,6 +379,20 @@ async function handleWsEvent(data) {
         openIncomingCallModal(data.from_user);
       } else if (data.action === "decline" && data.from_user) {
         showToast(`${data.from_user.display_name} recusou a chamada.`, "info");
+      }
+      break;
+    }
+
+    case "voice_mod": {
+      if (data.action === "kick") {
+        leaveVoiceChannel();
+        showToast(`Você foi desconectado da call por ${data.by || "moderação"}.`, "info");
+      } else if (data.action === "mute") {
+        state.muted = true;
+        rtc.setMuted(true);
+        wsSend({ type: "voice_state", muted: true });
+        renderUserPanel();
+        showToast(`Você foi mutado na call por ${data.by || "moderação"}.`, "info");
       }
       break;
     }
@@ -905,6 +931,10 @@ function renderUserPanel() {
   const voiceBar = $("voice-status-bar");
   if (state.voiceChannelId) {
     voiceBar.classList.remove("hidden");
+    const connLbl = voiceBar.querySelector(".voice-connected-label");
+    if (connLbl) {
+      connLbl.textContent = state.wsPingMs ? `Voz conectada • ${state.wsPingMs} ms` : "Voz conectada";
+    }
     const ch = findChannelById(state.voiceChannelId);
     $("voice-channel-label").textContent = state.voiceChannelId.startsWith("dm:")
       ? "Chamada Privada"
