@@ -610,7 +610,7 @@ export async function openSettingsModal(initialTab = "account") {
             <button type="submit" class="btn-green">Salvar Alterações</button>
           </form>
 
-          <div>
+          <div class="dc-profile-preview-col">
             <div class="dc-field-label" style="margin-bottom:8px">PRÉVIA</div>
             <div class="dc-user-card">
               <div class="dc-user-card-banner" id="prev-banner" style="${bannerStyle}"></div>

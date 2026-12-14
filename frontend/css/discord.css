@@ -2381,6 +2381,9 @@ button {
   .dc-grid-srv {
     grid-template-columns: 1fr;
   }
+  .dc-profile-preview-col {
+    order: -1;
+  }
   .dc-account-header {
     flex-direction: column;
     align-items: flex-start;
