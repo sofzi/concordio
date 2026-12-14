@@ -2356,4 +2356,160 @@ button {
   .channel-manage-row {
     flex-wrap: wrap;
   }
+  .header-search-pill span {
+    display: none;
+  }
+  .header-search-pill {
+    width: auto;
+    padding: 6px 8px;
+  }
+}
+
+/* ---------- Discord-authentic Server Rail, Channels, Header & Welcome ---------- */
+.rail-item.has-unread .rail-pill {
+  height: 8px;
+  opacity: 1;
+}
+.rail-item.has-unread:hover .rail-pill {
+  height: 20px;
+}
+.rail-unread-badge {
+  position: absolute;
+  right: 10px;
+  bottom: -2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--red);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid var(--bg-tertiary);
+  pointer-events: none;
+}
+
+.channel-category {
+  cursor: pointer;
+}
+.cat-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cat-chevron {
+  display: inline-block;
+  font-size: 10px;
+  transition: transform 0.15s ease;
+}
+.channel-category.collapsed .cat-chevron {
+  transform: rotate(-90deg);
+}
+
+.channel-item {
+  position: relative;
+}
+.channel-item.unread {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.channel-item.unread::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--text-primary);
+}
+.ch-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ch-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.channel-item:hover .ch-actions,
+.channel-item.active .ch-actions {
+  display: flex;
+}
+.ch-action-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-muted);
+}
+.ch-action-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.header-search-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 144px;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: width 0.15s ease, color 0.15s ease;
+}
+.header-search-pill:hover {
+  color: var(--text-secondary);
+}
+
+.icon-btn.is-active {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.dc-welcome-badge {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: #41434A;
+  color: #fff;
+  font-size: 36px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+.dc-welcome-dm-avatar {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 700;
+  color: #fff;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.dc-welcome-dm-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }

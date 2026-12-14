@@ -628,14 +628,16 @@ function renderServerRail() {
   list.innerHTML = "";
 
   for (const srv of state.servers) {
+    const unreadSum = srv.channels.reduce((acc, c) => acc + (state.unreadChannels[c.id] || 0), 0);
     const item = document.createElement("div");
-    item.className = `rail-item ${state.viewMode === "server" && state.activeServerId === srv.id ? "active" : ""}`;
+    item.className = `rail-item ${state.viewMode === "server" && state.activeServerId === srv.id ? "active" : ""} ${unreadSum > 0 ? "has-unread" : ""}`;
     item.dataset.tooltip = srv.name;
     item.innerHTML = `
       <div class="rail-pill"></div>
       <button type="button" class="server-icon" style="background:${escapeHtml(srv.icon_color)}">
         ${serverIconInner(srv)}
       </button>
+      ${unreadSum > 0 ? `<span class="rail-unread-badge">${unreadSum > 99 ? "99+" : unreadSum}</span>` : ""}
     `;
     item.addEventListener("click", () => selectServer(srv.id));
     list.appendChild(item);
@@ -732,38 +734,51 @@ function renderSidebar() {
 
   const textChannels = srv.channels.filter((c) => c.type === "text");
   const voiceChannels = srv.channels.filter((c) => c.type === "voice");
+  const isOwner = srv.owner_id === state.user.id;
+  const colText = localStorage.getItem(`sherex_col_text_${srv.id}`) === "1";
+  const colVoice = localStorage.getItem(`sherex_col_voice_${srv.id}`) === "1";
 
   let html = `
-    <div class="channel-category">
-      <span>CANAIS DE TEXTO</span>
-      <button type="button" data-create-ch="text" title="Criar canal de texto">+</button>
+    <div class="channel-category ${colText ? "collapsed" : ""}" data-toggle-cat="text">
+      <span class="cat-left"><span class="cat-chevron">▾</span><span>CANAIS DE TEXTO</span></span>
+      ${isOwner ? `<button type="button" data-create-ch="text" title="Criar canal de texto">+</button>` : ""}
     </div>
   `;
   for (const ch of textChannels) {
-    const active = state.activeChannelId === ch.id ? "active" : "";
+    const isAct = state.activeChannelId === ch.id;
     const unread = state.unreadChannels[ch.id] || 0;
+    if (colText && !isAct && !unread) continue;
     html += `
-      <div class="channel-item ${active}" data-text-ch="${ch.id}">
+      <div class="channel-item ${isAct ? "active" : ""} ${unread ? "unread" : ""}" data-text-ch="${ch.id}">
         <span class="channel-hash">#</span>
-        <span>${escapeHtml(ch.name)}</span>
+        <span class="ch-name">${escapeHtml(ch.name)}</span>
         ${unread ? `<span class="unread-badge">${unread}</span>` : ""}
+        <span class="ch-actions">
+          <button type="button" class="ch-action-btn" data-ch-invite title="Criar Convite">${icons.link}</button>
+          ${isOwner ? `<button type="button" class="ch-action-btn" data-ch-edit title="Editar Canal">${icons.settings}</button>` : ""}
+        </span>
       </div>
     `;
   }
 
   html += `
-    <div class="channel-category">
-      <span>CANAIS DE VOZ</span>
-      <button type="button" data-create-ch="voice" title="Criar canal de voz">+</button>
+    <div class="channel-category ${colVoice ? "collapsed" : ""}" data-toggle-cat="voice">
+      <span class="cat-left"><span class="cat-chevron">▾</span><span>CANAIS DE VOZ</span></span>
+      ${isOwner ? `<button type="button" data-create-ch="voice" title="Criar canal de voz">+</button>` : ""}
     </div>
   `;
   for (const ch of voiceChannels) {
-    const active = state.voiceChannelId === ch.id ? "active" : "";
+    const isAct = state.voiceChannelId === ch.id;
     const participants = (srv.voice_states && srv.voice_states[ch.id]) || [];
+    if (colVoice && !isAct && participants.length === 0) continue;
     html += `
-      <div class="channel-item ${active}" data-voice-ch="${ch.id}">
+      <div class="channel-item ${isAct ? "active" : ""}" data-voice-ch="${ch.id}">
         <span class="channel-hash icon-inline">${icons.speaker}</span>
-        <span>${escapeHtml(ch.name)}</span>
+        <span class="ch-name">${escapeHtml(ch.name)}</span>
+        <span class="ch-actions">
+          <button type="button" class="ch-action-btn" data-ch-invite title="Criar Convite">${icons.link}</button>
+          ${isOwner ? `<button type="button" class="ch-action-btn" data-ch-edit title="Editar Canal">${icons.settings}</button>` : ""}
+        </span>
       </div>
       <div class="voice-participants-list">
         ${participants
@@ -786,6 +801,29 @@ function renderSidebar() {
 
   container.innerHTML = html;
 
+  container.querySelectorAll("[data-toggle-cat]").forEach((catEl) => {
+    catEl.addEventListener("click", (e) => {
+      if (e.target.closest("[data-create-ch]")) return;
+      const key = `sherex_col_${catEl.dataset.toggleCat}_${srv.id}`;
+      const next = localStorage.getItem(key) === "1" ? "0" : "1";
+      localStorage.setItem(key, next);
+      renderSidebar();
+    });
+  });
+  container.querySelectorAll("[data-ch-invite]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const invUrl = `${location.origin}/?invite=${srv.invite_code}`;
+      navigator.clipboard?.writeText(invUrl);
+      showToast("Link de convite copiado!", "success");
+    });
+  });
+  container.querySelectorAll("[data-ch-edit]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openServerSettingsModal(srv, "channels");
+    });
+  });
   container.querySelectorAll("[data-text-ch]").forEach((el) => {
     el.addEventListener("click", () => selectTextChannel(el.dataset.textCh));
   });
@@ -793,7 +831,10 @@ function renderSidebar() {
     el.addEventListener("click", () => joinVoiceChannel(el.dataset.voiceCh));
   });
   container.querySelectorAll("[data-create-ch]").forEach((el) => {
-    el.addEventListener("click", () => openCreateChannelModal(el.dataset.createCh));
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openCreateChannelModal(el.dataset.createCh);
+    });
   });
 }
 
@@ -884,12 +925,19 @@ function renderMainHeader() {
       header.innerHTML = `
         <div class="header-left">
           ${menuBtnHtml}
-          <span style="color:var(--text-muted)">@</span>
+          ${
+            friend
+              ? `<div class="avatar-wrap" style="width:24px;height:24px;flex-shrink:0">
+                   <div class="avatar" style="background:${escapeHtml(friend.avatar_color || "#5865F2")};font-size:10px">${avatarInner(friend)}</div>
+                   <span class="status-dot ${friend.effective_status || "offline"}" style="width:9px;height:9px;border-width:2px"></span>
+                 </div>`
+              : `<span style="color:var(--text-muted)">@</span>`
+          }
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(friend ? friend.display_name : "DM")}</span>
         </div>
-        <div style="display:flex;align-items:center;gap:6px">
-          <button type="button" class="btn-ghost btn-sm icon-inline" id="open-search-btn" title="Buscar (Ctrl+F)">${icons.search} <span class="btn-label-desktop">Buscar</span></button>
-          <button type="button" class="btn-blurple btn-sm icon-inline" id="dm-private-call-btn">${icons.phone} <span>Ligar</span></button>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" class="icon-btn" id="dm-private-call-btn" title="Iniciar chamada de voz">${icons.phone}</button>
+          <button type="button" class="header-search-pill" id="open-search-btn" title="Buscar (Ctrl+F)"><span>Buscar</span>${icons.search}</button>
         </div>
       `;
       $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
@@ -934,11 +982,11 @@ function renderMainHeader() {
       <span style="color:var(--channel-icon);font-size:20px">#</span>
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(ch ? ch.name : "canal")}</span>
     </div>
-    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-      <button type="button" class="btn-ghost btn-sm icon-inline" id="open-search-btn" title="Buscar (Ctrl+F)">${icons.search} <span class="btn-label-desktop">Buscar</span></button>
-      <button type="button" class="btn-ghost btn-sm icon-inline" id="open-pins-btn" title="Mensagens Fixadas">${icons.pin} <span class="btn-label-desktop">Fixadas</span></button>
-      <button type="button" class="btn-ghost btn-sm icon-inline" id="copy-invite-header-btn" title="Copiar link de convite">${icons.link} <span class="btn-label-desktop">Convite: <strong>${escapeHtml(srv?.invite_code || "")}</strong></span></button>
-      <button type="button" class="icon-btn" id="toggle-members-btn" title="Lista de Membros">${icons.members}</button>
+    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+      <button type="button" class="icon-btn" id="open-pins-btn" title="Mensagens Fixadas">${icons.pin}</button>
+      <button type="button" class="icon-btn" id="copy-invite-header-btn" title="Copiar link de convite (${escapeHtml(srv?.invite_code || "")})">${icons.link}</button>
+      <button type="button" class="icon-btn ${state.showMembers ? "is-active" : ""}" id="toggle-members-btn" title="Mostrar/Ocultar Lista de Membros">${icons.members}</button>
+      <button type="button" class="header-search-pill" id="open-search-btn" title="Buscar (Ctrl+F)"><span>Buscar</span>${icons.search}</button>
     </div>
   `;
   $("mobile-menu-btn")?.addEventListener("click", openLeftDrawer);
@@ -974,6 +1022,16 @@ function renderMembersSidebar() {
 
   const online = srv.members.filter((m) => m.is_online);
   const offline = srv.members.filter((m) => !m.is_online);
+  const roleGroups = new Map();
+  const plainOnline = [];
+  for (const m of online) {
+    if (m.role_name) {
+      if (!roleGroups.has(m.role_name)) roleGroups.set(m.role_name, []);
+      roleGroups.get(m.role_name).push(m);
+    } else {
+      plainOnline.push(m);
+    }
+  }
 
   const renderRow = (m, isOff) => `
     <div class="member-row ${isOff ? "offline" : ""}" data-member-id="${m.id}">
@@ -990,12 +1048,18 @@ function renderMembersSidebar() {
     </div>
   `;
 
-  sidebar.innerHTML = `
-    <div class="member-group-title">ONLINE — ${online.length}</div>
-    ${online.map((m) => renderRow(m, false)).join("")}
-    <div class="member-group-title">OFFLINE — ${offline.length}</div>
-    ${offline.map((m) => renderRow(m, true)).join("")}
-  `;
+  let mHtml = "";
+  for (const [roleName, members] of roleGroups.entries()) {
+    mHtml += `<div class="member-group-title">${escapeHtml(roleName.toUpperCase())} — ${members.length}</div>`;
+    mHtml += members.map((m) => renderRow(m, false)).join("");
+  }
+  if (plainOnline.length > 0 || roleGroups.size === 0) {
+    mHtml += `<div class="member-group-title">ONLINE — ${plainOnline.length}</div>`;
+    mHtml += plainOnline.map((m) => renderRow(m, false)).join("");
+  }
+  mHtml += `<div class="member-group-title">OFFLINE — ${offline.length}</div>`;
+  mHtml += offline.map((m) => renderRow(m, true)).join("");
+  sidebar.innerHTML = mHtml;
 
   sidebar.querySelectorAll("[data-member-id]").forEach((row) => {
     row.addEventListener("click", () => {
@@ -1249,7 +1313,12 @@ function renderFriendsView(container) {
 
 function renderChatView(container) {
   const isDm = state.viewMode === "home";
-  const placeholder = isDm ? "Conversar na DM..." : "Conversar no canal...";
+  const activeFriend = isDm ? state.friendsData.friends.find((f) => f.id === state.activeDmUserId) : null;
+  const activeSrv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
+  const activeCh = activeSrv?.channels.find((c) => c.id === state.activeChannelId);
+  const placeholder = isDm
+    ? `Conversar com @${activeFriend ? activeFriend.username : "DM"}`
+    : `Conversar em #${activeCh ? activeCh.name : "canal"}`;
 
   container.innerHTML = `
     <div class="chat-messages" id="chat-messages"></div>
@@ -1461,12 +1530,27 @@ function renderChatMessages(scrollBottom = false) {
   const isDm = state.viewMode === "home";
   const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
   const isSrvOwner = srv && srv.owner_id === state.user.id;
+  const ch = srv?.channels.find((c) => c.id === state.activeChannelId);
+  const friend = isDm ? state.friendsData.friends.find((f) => f.id === state.activeDmUserId) : null;
+
+  const welcomeHtml = isDm
+    ? `
+      <div class="chat-welcome">
+        <div class="dc-welcome-dm-avatar" style="background:${escapeHtml(friend?.avatar_color || "#5865F2")}">${friend ? avatarInner(friend) : "@"}</div>
+        <h2>${escapeHtml(friend ? friend.display_name : "Mensagem Direta")}</h2>
+        <p>Este é o começo do seu histórico de mensagens diretas com <strong>@${escapeHtml(friend ? friend.username : "usuário")}</strong>.</p>
+      </div>
+    `
+    : `
+      <div class="chat-welcome">
+        <div class="dc-welcome-badge">#</div>
+        <h2>Bem-vindo(a) a #${escapeHtml(ch ? ch.name : "canal")}!</h2>
+        <p>Este é o começo do canal <strong>#${escapeHtml(ch ? ch.name : "canal")}</strong>.</p>
+      </div>
+    `;
 
   let html = `
-    <div class="chat-welcome">
-      <h2>Bem-vindo ao início da conversa!</h2>
-      <p>Envie mensagens, imagens, reações ou entre em uma chamada de voz com seus amigos.</p>
-    </div>
+    ${welcomeHtml}
     ${
       state.messages.length >= 60
         ? `<div class="load-older-wrap"><button type="button" class="btn-ghost btn-sm" id="load-older-btn">Carregar mensagens mais antigas</button></div>`
