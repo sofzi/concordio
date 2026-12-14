@@ -2281,24 +2281,76 @@ button {
   transform: translateX(16px);
 }
 
+.dc-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.dc-grid-srv {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 14px;
+}
+
+.fs-settings-nav-footer {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+
 @media (max-width: 768px) {
   .fs-settings-sidebar {
     flex: 0 0 auto;
+    width: 100%;
     justify-content: flex-start;
     padding: 10px 12px;
+    border-bottom: 1px solid var(--divider);
   }
   .fs-settings-nav-inner {
-    width: auto;
+    width: 100%;
     flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+  .fs-settings-nav-inner .settings-tab-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .fs-settings-nav-footer {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+    margin-left: auto;
+    flex-shrink: 0;
   }
   .fs-settings-main {
-    padding: 16px;
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    padding: 14px 14px 32px;
+    gap: 12px;
   }
-  .dc-profile-split {
+  .fs-settings-close-col {
+    order: -1;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+  }
+  .fs-esc-btn span:not(.fs-esc-circle) {
+    display: none;
+  }
+  .dc-profile-split,
+  .dc-grid-2,
+  .dc-grid-srv {
     grid-template-columns: 1fr;
   }
   .dc-account-header {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .channel-manage-row {
+    flex-wrap: wrap;
   }
 }

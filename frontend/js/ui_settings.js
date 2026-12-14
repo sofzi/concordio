@@ -47,7 +47,7 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "members" ? "active" : ""}" data-sstab="members">${icons.members} <span>Cargos e Membros</span></button>
           ${
             !isOwner
-              ? `<div style="margin-top:auto;padding-top:14px;border-top:1px solid var(--divider)">
+              ? `<div class="fs-settings-nav-footer">
                    <button type="button" class="btn-danger btn-sm btn-full" id="fs-leave-srv-btn">Sair do Servidor</button>
                  </div>`
               : ""
@@ -111,7 +111,7 @@ export function openServerSettingsModal(srv, initialTab = "overview") {
               <label>NOME DO SERVIDOR</label>
               <input type="text" id="srv-edit-name" value="${escapeHtml(freshSrv.name)}" required />
             </div>
-            <div style="display:grid;grid-template-columns:120px 1fr;gap:14px">
+            <div class="dc-grid-srv">
               <div class="form-group">
                 <label>COR DO ÍCONE</label>
                 <input type="color" id="srv-edit-color" value="${escapeHtml(freshSrv.icon_color || "#5865F2")}" style="height:40px;padding:2px" />
@@ -317,7 +317,7 @@ export async function openSettingsModal(initialTab = "account") {
           <div class="fs-settings-cat">CONFIGURAÇÕES DO APP</div>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "voice" ? "active" : ""}" data-stab="voice">${icons.speaker} <span>Voz e Vídeo</span></button>
           <button type="button" class="settings-tab-btn icon-inline ${activeTab === "chat" ? "active" : ""}" data-stab="chat">${icons.chat} <span>Aparência</span></button>
-          <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--divider)">
+          <div class="fs-settings-nav-footer">
             <button type="button" class="settings-tab-btn icon-inline" id="logout-btn" style="color:var(--red)"><span>Sair</span></button>
           </div>
         </div>
@@ -511,7 +511,7 @@ export async function openSettingsModal(initialTab = "account") {
       pane.innerHTML = `
         <h2 class="dc-section-title">Configurações de Voz e Vídeo</h2>
         <form id="tab-voice-form">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+          <div class="dc-grid-2">
             <div class="form-group">
               <label>DISPOSITIVO DE ENTRADA</label>
               <select id="set-audio-in">
