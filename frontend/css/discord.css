@@ -1558,3 +1558,31 @@ button {
     justify-content: flex-end;
   }
 }
+
+/* ---------- Discord Markdown & Code Blocks ---------- */
+.md-inline-code {
+  background: var(--bg-tertiary);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: Consolas, Monaco, 'Courier New', monospace;
+  font-size: 13px;
+}
+
+.md-codeblock {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 4px 0;
+  font-family: Consolas, Monaco, 'Courier New', monospace;
+  font-size: 13px;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.md-quote {
+  border-left: 3px solid var(--text-muted);
+  padding-left: 10px;
+  margin: 2px 0;
+  color: var(--text-secondary);
+}

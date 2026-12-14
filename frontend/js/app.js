@@ -97,16 +97,41 @@ function isMentioningMe(text = "") {
 }
 
 function formatMessageText(text = "") {
-  const escaped = escapeHtml(text);
+  let out = escapeHtml(text);
+  const codeTokens = [];
+
+  // Extract fenced code blocks & inline code before markdown/link parsing
+  out = out.replace(/```(?:\w+\n)?([\s\S]*?)```/g, (_, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<pre class="md-codeblock"><code>${code.trim()}</code></pre>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  out = out.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code class="md-inline-code">${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  // Links & mentions
   const myHandle = state.user ? state.user.username.toLowerCase() : "";
-  const withLinks = escaped.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
+  out = out.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
     return `<a class="chat-link" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
   });
-  return withLinks.replace(/(^|\s)(@[a-zA-Z0-9_.-]+)/g, (_, lead, tag) => {
+  out = out.replace(/(^|\s)(@[a-zA-Z0-9_.-]+)/g, (_, lead, tag) => {
     const clean = tag.slice(1).toLowerCase();
     const isMe = clean === "everyone" || (myHandle && clean === myHandle);
     return `${lead}<span class="mention ${isMe ? "me" : ""}">${tag}</span>`;
   });
+
+  // Bold, italic, strikethrough, blockquotes
+  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  out = out.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+  out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  out = out.replace(/^&gt; (.+)$/gm, '<blockquote class="md-quote">$1</blockquote>');
+
+  // Restore code tokens
+  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeTokens[Number(idx)] || "");
+  return out;
 }
 
 function saveNavState() {
