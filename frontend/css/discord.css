@@ -2696,3 +2696,61 @@ button {
   font-size: 12px;
   line-height: 1.35;
 }
+
+/* ---------- Discord-style Boot / Splash Loader ---------- */
+.boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--bg-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.boot-loader-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  padding: 24px;
+}
+.boot-logo-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.boot-logo {
+  width: 72px;
+  height: 72px;
+  border-radius: 20px;
+  animation: sherex-boot-pulse 1.5s ease-in-out infinite;
+}
+.boot-spinner {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid rgba(88, 101, 242, 0.2);
+  border-top-color: var(--brand);
+  animation: sherex-spin 0.9s linear infinite;
+}
+.boot-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--text-primary);
+}
+.boot-status {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+@keyframes sherex-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes sherex-boot-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}

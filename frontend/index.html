@@ -24,9 +24,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/discord.css?v=20261214ah" />
+  <link rel="stylesheet" href="/static/css/discord.css?v=20261214ai" />
 </head>
 <body>
+  <!-- Discord-style Boot / Loading Screen -->
+  <div id="boot-loader" class="boot-loader">
+    <div class="boot-loader-inner">
+      <div class="boot-logo-wrap">
+        <img src="/static/icon.svg?v=20261214ab" alt="Sherex" class="boot-logo" />
+        <div class="boot-spinner"></div>
+      </div>
+      <div class="boot-title">SHEREX</div>
+      <div id="boot-status" class="boot-status">Conectando ao Sherex...</div>
+    </div>
+  </div>
   <!-- Landing / Homepage (Discord-style) -->
   <div id="landing-screen" class="landing-screen hidden">
     <header class="landing-nav">
@@ -278,6 +289,6 @@
   <!-- Hidden audio elements container for WebRTC streams -->
   <div id="rtc-audio-container" class="hidden"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261214ah"></script>
+  <script type="module" src="/static/js/app.js?v=20261214ai"></script>
 </body>
 </html>

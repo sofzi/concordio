@@ -269,7 +269,8 @@ async function handleWsEvent(data) {
         state.activeChannelId = null;
         saveNavState();
       }
-      renderAll();
+      hideBootLoader();
+  renderAll();
       break;
     }
 
@@ -502,7 +503,12 @@ $("auth-form").addEventListener("submit", async (e) => {
   }
 });
 
+function hideBootLoader() {
+  $("boot-loader")?.classList.add("hidden");
+}
+
 function showLanding() {
+  hideBootLoader();
   $("landing-screen")?.classList.remove("hidden");
   $("auth-screen")?.classList.add("hidden");
   $("app-shell")?.classList.add("hidden");
@@ -513,6 +519,7 @@ function showLanding() {
 }
 
 function showAuth(registerMode = false) {
+  hideBootLoader();
   state.isRegisterMode = !registerMode;
   toggleAuthMode();
   $("landing-screen")?.classList.add("hidden");
@@ -583,6 +590,8 @@ async function bootstrap(forceEnter = false) {
       setToken("");
       showAuth(false);
     } else {
+      const bs = $("boot-status");
+      if (bs) bs.textContent = "Acordando o servidor, aguarde um instante...";
       setTimeout(() => bootstrap(forceEnter), 2500);
     }
   }
@@ -661,6 +670,7 @@ async function enterApp() {
     }
   }
 
+  hideBootLoader();
   renderAll();
 }
 
@@ -707,14 +717,16 @@ function renderMobileBottomNav() {
   };
   $("mnav-dms").onclick = () => {
     state.viewMode = "home";
-    renderAll();
+    hideBootLoader();
+  renderAll();
     openLeftDrawer();
   };
   $("mnav-friends").onclick = () => {
     state.viewMode = "home";
     state.activeDmUserId = null;
     closeMobileDrawers();
-    renderAll();
+    hideBootLoader();
+  renderAll();
   };
   $("mnav-you").onclick = () => {
     openSettingsModal("profile");
@@ -748,6 +760,7 @@ $("home-rail-btn").addEventListener("click", () => {
   state.activeDmUserId = null;
   state.replyTo = null;
   saveNavState();
+  hideBootLoader();
   renderAll();
 });
 
@@ -765,6 +778,7 @@ async function selectServer(serverId) {
     state.messages = [];
   }
   saveNavState();
+  hideBootLoader();
   renderAll();
 }
 
@@ -807,7 +821,8 @@ function renderSidebar() {
       state.activeDmUserId = null;
       state.replyTo = null;
       closeMobileDrawers();
-      renderAll();
+      hideBootLoader();
+  renderAll();
     });
     container.querySelectorAll("[data-dm-id]").forEach((el) => {
       el.addEventListener("click", () => openDm(el.dataset.dmId));
@@ -971,6 +986,7 @@ async function openDm(friendId) {
   state.loadingMessages = !hasCached;
   saveNavState();
   closeMobileDrawers();
+  hideBootLoader();
   renderAll();
 
   const fresh = await api.getDmMessages(friendId);
@@ -1357,7 +1373,8 @@ function openUserProfileCard(userObj) {
           await api.removeFriend(userObj.id);
           state.friendsData = await api.getFriends();
           closeModal();
-          renderAll();
+          hideBootLoader();
+  renderAll();
           showToast("Amizade removida.", "info");
         });
         $("card-block-btn")?.addEventListener("click", async () => {
@@ -1370,7 +1387,8 @@ function openUserProfileCard(userObj) {
             showToast("Usuário bloqueado.", "info");
           }
           closeModal();
-          renderAll();
+          hideBootLoader();
+  renderAll();
         });
       }
     }
@@ -2273,7 +2291,8 @@ function openServerDropdown(srv, rect) {
       state.activeServerId = null;
       state.activeChannelId = null;
       saveNavState();
-      renderAll();
+      hideBootLoader();
+  renderAll();
       showToast(`Você saiu de ${srv.name}.`, "info");
     } catch (err) {
       showToast(err.message, "error");
