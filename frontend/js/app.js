@@ -1076,6 +1076,10 @@ function openUserProfileCard(userObj) {
   const statusLabels = { online: "Online", idle: "Ausente", dnd: "Não Perturbe", offline: "Offline", invisible: "Offline" };
   const st = userObj.effective_status || userObj.status || "offline";
   const bannerColor = escapeHtml(userObj.avatar_color || "#5865F2");
+  const bannerSafe = safeUploadPath(userObj.banner_url || "");
+  const bannerStyle = bannerSafe
+    ? `background-color:${bannerColor};background-image:url('${escapeHtml(bannerSafe)}')`
+    : `background:${bannerColor}`;
   const noteKey = `sherex_note_${userObj.id}`;
   const savedNote = localStorage.getItem(noteKey) || "";
   const memberSince = userObj.created_at
@@ -1084,26 +1088,49 @@ function openUserProfileCard(userObj) {
 
   openModal(`
     <div class="dc-user-card" style="margin:-24px;width:calc(100% + 48px);max-width:none;border:none">
-      <div class="dc-user-card-banner" style="background:${bannerColor}"></div>
+      <div class="dc-user-card-banner" style="${bannerStyle}">
+        ${!isMe ? `<button type="button" class="dc-card-more-btn" id="card-more-btn" title="Mais opções">•••</button>
+                   <div class="dc-card-more-menu hidden" id="card-more-menu"></div>` : ""}
+      </div>
       <div class="dc-user-card-avatar-wrap">
         <div class="avatar" style="background:${bannerColor}">${avatarInner(userObj)}</div>
         <span class="status-dot ${st}"></span>
       </div>
       <div class="dc-user-card-inner">
         <div class="dc-user-card-name" style="color:${userObj.role_color ? escapeHtml(userObj.role_color) : "var(--text-primary)"}">${escapeHtml(userObj.display_name)}</div>
-        <div class="dc-user-card-handle">@${escapeHtml(userObj.username)} • ${statusLabels[st] || "Offline"}</div>
-        ${userObj.custom_status ? `<div style="margin-top:8px;font-size:13px;color:var(--text-secondary)">${escapeHtml(userObj.custom_status)}</div>` : ""}
-        <div style="height:1px;background:var(--divider);margin:12px 0"></div>
-        <div class="dc-card-subhead">MEMBRO DESDE</div>
-        <div style="font-size:12px;color:var(--text-secondary)">${escapeHtml(memberSince)}</div>
-        ${
-          userObj.role_name
-            ? `<div class="dc-card-subhead">CARGOS</div>
-               <div><span class="dc-role-pill"><span class="dc-role-dot" style="background:${escapeHtml(userObj.role_color || "#99AAB5")}"></span>${escapeHtml(userObj.role_name)}</span></div>`
-            : ""
-        }
-        <div class="dc-card-subhead">NOTA</div>
-        <input type="text" class="dc-note-input" id="card-note-input" maxlength="200" placeholder="Clique para adicionar uma nota" value="${escapeHtml(savedNote)}" />
+        <div class="dc-user-card-handle">
+          @${escapeHtml(userObj.username)}${userObj.pronouns ? ` • ${escapeHtml(userObj.pronouns)}` : ""} • ${statusLabels[st] || "Offline"}
+        </div>
+        ${userObj.custom_status ? `<div style="margin-top:6px;font-size:13px;color:var(--text-secondary)">${escapeHtml(userObj.custom_status)}</div>` : ""}
+        <div class="dc-badge-row" id="card-badges-row"></div>
+
+        <div class="dc-card-tabs">
+          <button type="button" class="dc-card-tab active" data-ctab="about">Sobre Mim</button>
+          ${!isMe ? `<button type="button" class="dc-card-tab" data-ctab="mutual_friends" id="ctab-mf-btn">Amigos em Comum</button>
+                     <button type="button" class="dc-card-tab" data-ctab="mutual_servers" id="ctab-ms-btn">Servidores em Comum</button>` : ""}
+        </div>
+
+        <div id="card-tab-about">
+          ${
+            userObj.about_me
+              ? `<div class="dc-card-subhead">SOBRE MIM</div>
+                 <div style="font-size:13px;color:var(--text-secondary);line-height:1.4">${formatMessageText(userObj.about_me)}</div>`
+              : ""
+          }
+          <div class="dc-card-subhead">MEMBRO DESDE</div>
+          <div style="font-size:12px;color:var(--text-secondary)">${escapeHtml(memberSince)}</div>
+          ${
+            userObj.role_name
+              ? `<div class="dc-card-subhead">CARGOS</div>
+                 <div><span class="dc-role-pill"><span class="dc-role-dot" style="background:${escapeHtml(userObj.role_color || "#99AAB5")}"></span>${escapeHtml(userObj.role_name)}</span></div>`
+              : ""
+          }
+          <div class="dc-card-subhead">NOTA</div>
+          <input type="text" class="dc-note-input" id="card-note-input" maxlength="200" placeholder="Clique para adicionar uma nota" value="${escapeHtml(savedNote)}" />
+        </div>
+        <div id="card-tab-mutual_friends" class="dc-mutual-list hidden"><span style="font-size:12px;color:var(--text-muted)">Carregando...</span></div>
+        <div id="card-tab-mutual_servers" class="dc-mutual-list hidden"><span style="font-size:12px;color:var(--text-muted)">Carregando...</span></div>
+
         ${
           isMe
             ? `<div style="display:flex;gap:8px;margin-top:12px">
@@ -1128,6 +1155,16 @@ function openUserProfileCard(userObj) {
     </div>
   `);
 
+  document.querySelectorAll("[data-ctab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-ctab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      ["about", "mutual_friends", "mutual_servers"].forEach((t) => {
+        $(`card-tab-${t}`)?.classList.toggle("hidden", btn.dataset.ctab !== t);
+      });
+    });
+  });
+
   $("card-note-input")?.addEventListener("input", (e) => {
     const val = e.target.value;
     if (val) localStorage.setItem(noteKey, val);
@@ -1151,7 +1188,7 @@ function openUserProfileCard(userObj) {
       return;
     }
     try {
-      await api.sendDm(userObj.id, text);
+      await api.sendDmMessage(userObj.id, { content: text });
       closeModal();
       openDm(userObj.id);
     } catch (err) {
@@ -1172,6 +1209,64 @@ function openUserProfileCard(userObj) {
       showToast(err.message, "error");
     }
   });
+
+  api.getUserProfile(userObj.id).then((prof) => {
+    if (!$("card-badges-row")) return;
+    if (prof.badges?.length) {
+      $("card-badges-row").innerHTML = prof.badges
+        .map((b) => `<span class="dc-badge-pill">${escapeHtml(b.label)}</span>`)
+        .join("");
+    }
+    if (!isMe && $("card-tab-mutual_friends") && $("card-tab-mutual_servers")) {
+      const mf = prof.mutual_friends || [];
+      const ms = prof.mutual_servers || [];
+      $("ctab-mf-btn").textContent = `Amigos (${mf.length})`;
+      $("ctab-ms-btn").textContent = `Servidores (${ms.length})`;
+      $("card-tab-mutual_friends").innerHTML = mf.length
+        ? mf.map((f) => `<div class="dc-mutual-row"><div class="avatar" style="width:24px;height:24px;font-size:10px;background:${escapeHtml(f.avatar_color)}">${avatarInner(f)}</div><span>${escapeHtml(f.display_name)}</span></div>`).join("")
+        : `<span style="font-size:12px;color:var(--text-muted)">Nenhum amigo em comum.</span>`;
+      $("card-tab-mutual_servers").innerHTML = ms.length
+        ? ms.map((s) => `<div class="dc-mutual-row"><div class="server-icon" style="width:24px;height:24px;font-size:10px;border-radius:8px;background:${escapeHtml(s.icon_color)}">${serverIconInner(s)}</div><span>${escapeHtml(s.name)}</span></div>`).join("")
+        : `<span style="font-size:12px;color:var(--text-muted)">Nenhum servidor em comum.</span>`;
+
+      const menu = $("card-more-menu");
+      if (menu) {
+        menu.innerHTML = `
+          ${isFriend ? `<button type="button" class="ctx-item danger" id="card-rem-friend-btn">Remover Amigo</button>` : ""}
+          <button type="button" class="ctx-item danger" id="card-block-btn">${prof.is_blocked ? "Desbloquear" : "Bloquear Usuário"}</button>
+          <button type="button" class="ctx-item" id="card-copy-id-btn">Copiar ID</button>
+        `;
+        $("card-more-btn").onclick = (e) => {
+          e.stopPropagation();
+          menu.classList.toggle("hidden");
+        };
+        $("card-copy-id-btn")?.addEventListener("click", () => {
+          navigator.clipboard?.writeText(userObj.id);
+          menu.classList.add("hidden");
+          showToast("ID copiado!", "success");
+        });
+        $("card-rem-friend-btn")?.addEventListener("click", async () => {
+          await api.removeFriend(userObj.id);
+          state.friendsData = await api.getFriends();
+          closeModal();
+          renderAll();
+          showToast("Amizade removida.", "info");
+        });
+        $("card-block-btn")?.addEventListener("click", async () => {
+          if (prof.is_blocked) {
+            await api.unblockUser(userObj.id);
+            showToast("Usuário desbloqueado.", "info");
+          } else {
+            await api.blockUser(userObj.id);
+            state.friendsData = await api.getFriends();
+            showToast("Usuário bloqueado.", "info");
+          }
+          closeModal();
+          renderAll();
+        });
+      }
+    }
+  }).catch(() => {});
 }
 
 function renderMainBody() {

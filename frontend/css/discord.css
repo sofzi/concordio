@@ -2513,3 +2513,92 @@ button {
   height: 100%;
   object-fit: cover;
 }
+
+.dc-user-card-banner {
+  position: relative;
+  background-size: cover;
+  background-position: center;
+}
+.dc-card-more-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 14px;
+}
+.dc-card-more-btn:hover {
+  background: rgba(0, 0, 0, 0.8);
+}
+.dc-card-more-menu {
+  position: absolute;
+  top: 42px;
+  right: 10px;
+  min-width: 165px;
+  background: var(--bg-floating);
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  padding: 6px;
+  z-index: 20;
+  box-shadow: var(--shadow-elevation);
+}
+.dc-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.dc-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #2B2D31;
+  border: 1px solid var(--divider);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.dc-card-tabs {
+  display: flex;
+  gap: 14px;
+  border-bottom: 1px solid var(--divider);
+  margin: 10px 0 8px;
+}
+.dc-card-tab {
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-bottom: 2px solid transparent;
+}
+.dc-card-tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
+}
+.dc-mutual-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.dc-mutual-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.dc-mutual-row:hover {
+  background: var(--bg-hover);
+}
