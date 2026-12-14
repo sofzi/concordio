@@ -71,12 +71,6 @@ window.addEventListener(
   { passive: true }
 );
 
-function closeModal() {
-  $("modal-overlay").classList.add("hidden");
-  $("modal-box").classList.remove("wide");
-  $("modal-box").innerHTML = "";
-}
-
 $("modal-overlay").addEventListener("click", (e) => {
   if (e.target === $("modal-overlay")) closeModal();
 });
@@ -877,14 +871,6 @@ function renderUserPanel() {
   } else {
     voiceBar.classList.add("hidden");
   }
-}
-
-function findChannelById(channelId) {
-  for (const srv of state.servers) {
-    const ch = srv.channels.find((c) => c.id === channelId);
-    if (ch) return ch;
-  }
-  return null;
 }
 
 function renderMainHeader() {
@@ -2036,6 +2022,30 @@ window.addEventListener("keydown", (e) => {
     }
   }
 });
+
+function openCreateChannelModal(type) {
+  openModal(`
+    <h2 class="modal-title">Criar Canal ${type === "voice" ? "de Voz" : "de Texto"}</h2>
+    <form id="create-ch-form">
+      <div class="form-group">
+        <label>NOME DO CANAL</label>
+        <input type="text" id="new-ch-name" placeholder="${type === "voice" ? "Sala VIP" : "off-topic"}" required />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="cancel-ch-btn">Cancelar</button>
+        <button type="submit" class="btn-blurple">Criar Canal</button>
+      </div>
+    </form>
+  `);
+  $("cancel-ch-btn").addEventListener("click", closeModal);
+  $("create-ch-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await api.createChannel(state.activeServerId, $("new-ch-name").value.trim(), type);
+    state.servers = await api.getServers();
+    closeModal();
+    renderSidebar();
+  });
+}
 
 ui.renderAll = renderAll;
 ui.renderServerRail = renderServerRail;
