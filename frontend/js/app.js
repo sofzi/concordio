@@ -160,14 +160,14 @@ function connectWebSocket() {
     if (_wsHeartbeatTimer) clearInterval(_wsHeartbeatTimer);
     _wsHeartbeatTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
-        if (Date.now() - _lastPongAt > 35000) {
+        if (Date.now() - _lastPongAt > 28000) {
           ws.close();
           return;
         }
         state._lastPingAt = performance.now();
         ws.send(JSON.stringify({ type: "ping" }));
       }
-    }, 20000);
+    }, 12000);
   };
 
   ws.onmessage = async (ev) => {
@@ -197,23 +197,30 @@ function connectWebSocket() {
   };
 }
 
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && getToken() && state.user) {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-      connectWebSocket();
-    } else {
-      const checkAt = Date.now();
-      state._lastPingAt = performance.now();
-      state.ws.send(JSON.stringify({ type: "ping" }));
-      syncActiveThreadMessages();
-      setTimeout(() => {
-        if (document.visibilityState === "visible" && _lastPongAt < checkAt && state.ws) {
-          state.ws.close();
-        }
-      }, 2500);
-    }
+let _lastFocusSyncAt = 0;
+function checkWsAndSync() {
+  if (!getToken() || !state.user) return;
+  const now = Date.now();
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+    connectWebSocket();
+    return;
   }
+  if (now - _lastFocusSyncAt < 3000) return;
+  _lastFocusSyncAt = now;
+  state._lastPingAt = performance.now();
+  state.ws.send(JSON.stringify({ type: "ping" }));
+  syncActiveThreadMessages();
+  setTimeout(() => {
+    if (_lastPongAt < now && state.ws) {
+      state.ws.close();
+    }
+  }, 2500);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkWsAndSync();
 });
+window.addEventListener("focus", checkWsAndSync);
 
 window.addEventListener("online", () => {
   if (getToken() && state.user) connectWebSocket();

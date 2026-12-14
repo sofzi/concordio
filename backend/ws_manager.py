@@ -45,7 +45,7 @@ class ConnectionManager:
 
     async def _send_raw(self, user_id: str, ws: WebSocket, payload_text: str) -> None:
         try:
-            await ws.send_text(payload_text)
+            await asyncio.wait_for(ws.send_text(payload_text), timeout=3.0)
         except Exception:
             self.disconnect(user_id, ws)
 
