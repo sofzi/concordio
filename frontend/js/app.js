@@ -102,6 +102,31 @@ window.addEventListener("keyup", (e) => {
 // ---------- WebSocket ----------
 
 let _wsHeartbeatTimer = null;
+let _wsConnectedOnce = false;
+let _lastPongAt = 0;
+
+async function syncActiveThreadMessages() {
+  if (!state.user) return;
+  try {
+    if (state.viewMode === "server" && state.activeChannelId) {
+      const fresh = await api.getChannelMessages(state.activeChannelId);
+      setBoundedCache(state.messageCache, `ch:${state.activeChannelId}`, fresh, 30);
+      if (state.activeChannelId) {
+        state.messages = fresh;
+        renderChatMessages(true);
+      }
+    } else if (state.viewMode === "home" && state.activeDmUserId) {
+      const fresh = await api.getDmMessages(state.activeDmUserId);
+      setBoundedCache(state.messageCache, `dm:${state.activeDmUserId}`, fresh, 30);
+      if (state.activeDmUserId) {
+        state.messages = fresh;
+        renderChatMessages(true);
+      }
+    }
+  } catch {
+    // Ignore transient sync error
+  }
+}
 
 function connectWebSocket() {
   const token = getToken();
@@ -115,6 +140,11 @@ function connectWebSocket() {
 
   ws.onopen = () => {
     $("reconnect-banner")?.classList.add("hidden");
+    _lastPongAt = Date.now();
+    if (_wsConnectedOnce) {
+      syncActiveThreadMessages();
+    }
+    _wsConnectedOnce = true;
     if (state.voiceChannelId) {
       wsSend({
         type: "voice_join",
@@ -130,6 +160,10 @@ function connectWebSocket() {
     if (_wsHeartbeatTimer) clearInterval(_wsHeartbeatTimer);
     _wsHeartbeatTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
+        if (Date.now() - _lastPongAt > 35000) {
+          ws.close();
+          return;
+        }
         state._lastPingAt = performance.now();
         ws.send(JSON.stringify({ type: "ping" }));
       }
@@ -139,6 +173,7 @@ function connectWebSocket() {
   ws.onmessage = async (ev) => {
     const data = JSON.parse(ev.data);
     if (data.type === "pong") {
+      _lastPongAt = Date.now();
       if (state._lastPingAt) {
         state.wsPingMs = Math.max(1, Math.round(performance.now() - state._lastPingAt));
         const lbl = document.querySelector(".voice-connected-label");
@@ -164,7 +199,19 @@ function connectWebSocket() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && getToken() && state.user) {
-    connectWebSocket();
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      connectWebSocket();
+    } else {
+      const checkAt = Date.now();
+      state._lastPingAt = performance.now();
+      state.ws.send(JSON.stringify({ type: "ping" }));
+      syncActiveThreadMessages();
+      setTimeout(() => {
+        if (document.visibilityState === "visible" && _lastPongAt < checkAt && state.ws) {
+          state.ws.close();
+        }
+      }, 2500);
+    }
   }
 });
 
@@ -1288,6 +1335,14 @@ function openUserProfileCard(userObj) {
       });
     });
   });
+
+  if (!isMe && $("ctab-ms-btn") && $("card-tab-mutual_servers")) {
+    const localMs = state.servers.filter((s) => s.members.some((m) => m.id === userObj.id));
+    $("ctab-ms-btn").textContent = `Servidores (${localMs.length})`;
+    $("card-tab-mutual_servers").innerHTML = localMs.length
+      ? localMs.map((s) => `<div class="dc-mutual-row"><div class="server-icon" style="width:24px;height:24px;font-size:10px;border-radius:8px;background:${escapeHtml(s.icon_color)}">${serverIconInner(s)}</div><span>${escapeHtml(s.name)}</span></div>`).join("")
+      : `<span style="font-size:12px;color:var(--text-muted)">Nenhum servidor em comum.</span>`;
+  }
 
   $("card-note-input")?.addEventListener("input", (e) => {
     const val = e.target.value;
