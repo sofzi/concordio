@@ -215,6 +215,9 @@ class SherexSmokeTest(unittest.TestCase):
         voice_ch = next(c for c in srv["channels"] if c["type"] == "voice")
         dm_voice_id = f"dm:{':'.join(sorted([alice_id, bob_id]))}"
         with self.client.websocket_connect(f"/ws?token={alice_token}") as ws:
+            init_ev = ws.receive_json()
+            self.assertEqual(init_ev["type"], "presence_update")
+            self.assertEqual(init_ev["user"]["effective_status"], "online")
             ws.send_json({"type": "voice_join", "channel_id": voice_ch["id"]})
             ev = ws.receive_json()
             self.assertEqual(ev["type"], "voice_channel_update")

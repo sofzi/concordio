@@ -368,7 +368,7 @@ export async function openSettingsModal(initialTab = "account") {
             <div class="dc-account-identity">
               <div class="dc-account-avatar-wrap">
                 <div class="avatar" style="background:${escapeHtml(u.avatar_color || "#5865F2")}">${avatarInner(u)}</div>
-                <span class="status-dot ${u.effective_status || u.status}"></span>
+                <span class="status-dot ${u.status === "invisible" ? "offline" : u.status || "online"}"></span>
               </div>
               <div style="padding-bottom:6px">
                 <div style="font-size:20px;font-weight:700">${escapeHtml(u.display_name)}</div>
@@ -652,7 +652,7 @@ export function toggleProfilePopover() {
     <div class="profile-pop-banner" style="background:${escapeHtml(u.avatar_color || "#5865F2")}"></div>
     <div class="profile-pop-avatar-wrap">
       <div class="avatar" style="background:${escapeHtml(u.avatar_color)}">${avatarInner(u)}</div>
-      <span class="status-dot ${u.effective_status || u.status}"></span>
+      <span class="status-dot ${u.status === "invisible" ? "offline" : u.status || "online"}"></span>
     </div>
     <div class="profile-pop-body">
       <div class="profile-pop-name">${escapeHtml(u.display_name)}</div>

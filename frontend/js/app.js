@@ -846,7 +846,8 @@ function renderUserPanel() {
   if (!state.user) return;
   $("my-avatar").innerHTML = avatarInner(state.user);
   $("my-avatar").style.background = state.user.avatar_color;
-  $("my-status-dot").className = `status-dot ${state.user.effective_status || state.user.status}`;
+  const myDot = state.user.status === "invisible" ? "offline" : state.user.status || "online";
+  $("my-status-dot").className = `status-dot ${myDot}`;
   $("my-display-name").textContent = state.user.display_name;
   $("my-username").textContent = state.user.custom_status || `@${state.user.username}`;
 

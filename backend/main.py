@@ -1702,6 +1702,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)) -> N
         return
 
     became_online = await manager.connect(user_id, websocket)
+    # Always sync the user's own online presence to their newly connected socket
+    await websocket.send_json({"type": "presence_update", "user": serialize_user(user, include_email=True)})
     if became_online:
         peers = get_related_user_ids(user_id)
         await manager.broadcast_to_users(
