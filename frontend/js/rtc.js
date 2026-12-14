@@ -204,12 +204,9 @@ export class RtcManager {
   setDeafened(deafened) {
     this.deafened = deafened;
     this.applyMuteState();
-    for (const audio of this.audioElements.values()) {
-      audio.muted = deafened;
-    }
-    for (const [peerId, g] of this.peerGains.entries()) {
-      const vol = deafened ? 0 : (this.getPeerVolume(peerId) / 100);
-      g.gainNode.gain.value = vol;
+    for (const [key, g] of this.peerGains.entries()) {
+      const peerId = key.split(":")[0];
+      g.gainNode.gain.value = deafened ? 0 : (this.getPeerVolume(peerId) / 100);
     }
   }
 
@@ -241,12 +238,19 @@ export class RtcManager {
   setPeerVolume(peerId, percent) {
     const clamped = Math.max(0, Math.min(200, Number(percent)));
     this.peerVolumes.set(peerId, clamped);
-    const g = this.peerGains.get(peerId);
-    if (g) {
-      g.gainNode.gain.value = this.deafened ? 0 : clamped / 100;
-    } else {
-      const audio = this.audioElements.get(peerId);
-      if (audio) audio.volume = Math.min(1, clamped / 100);
+    let applied = false;
+    for (const [key, g] of this.peerGains.entries()) {
+      if (key === peerId || key.startsWith(`${peerId}:`)) {
+        g.gainNode.gain.value = this.deafened ? 0 : clamped / 100;
+        applied = true;
+      }
+    }
+    if (!applied) {
+      for (const [key, audio] of this.audioElements.entries()) {
+        if (key === peerId || key.startsWith(`${peerId}:`)) {
+          audio.volume = Math.min(1, clamped / 100);
+        }
+      }
     }
   }
 
@@ -491,12 +495,17 @@ export class RtcManager {
       this.remoteStreams.set(peerId, stream);
 
       if (ev.track.kind === "audio") {
-        this._attachRemoteAudio(peerId, stream);
+        const audioKey = `${peerId}:${stream.id}`;
+        this._attachRemoteAudio(peerId, audioKey, stream);
+        ev.track.onended = () => {
+          this._detachRemoteAudio(audioKey);
+          this.onScreenStreamsChanged();
+        };
+      } else {
+        ev.track.onended = () => {
+          this.onScreenStreamsChanged();
+        };
       }
-
-      ev.track.onended = () => {
-        this.onScreenStreamsChanged();
-      };
       stream.onremovetrack = () => {
         this.onScreenStreamsChanged();
       };
@@ -504,7 +513,19 @@ export class RtcManager {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+      if (pc.connectionState === "failed") {
+        if (String(this.myUserId) < String(peerId) && !pc._restartedIce) {
+          pc._restartedIce = true;
+          try {
+            pc.restartIce();
+            this._createAndSendOffer(peerId, pc);
+            return;
+          } catch {
+            // Fall through to removal
+          }
+        }
+        this._removePeer(peerId);
+      } else if (pc.connectionState === "closed") {
         this._removePeer(peerId);
       }
     };
@@ -512,14 +533,33 @@ export class RtcManager {
     return pc;
   }
 
-  _attachRemoteAudio(peerId, stream) {
-    let audio = this.audioElements.get(peerId);
+  _detachRemoteAudio(audioKey) {
+    const g = this.peerGains.get(audioKey);
+    if (g) {
+      try {
+        g.source.disconnect();
+        g.gainNode.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.peerGains.delete(audioKey);
+    }
+    const audio = this.audioElements.get(audioKey);
+    if (audio) {
+      audio.srcObject = null;
+      audio.remove();
+      this.audioElements.delete(audioKey);
+    }
+  }
+
+  _attachRemoteAudio(peerId, audioKey, stream) {
+    let audio = this.audioElements.get(audioKey);
     if (!audio) {
       audio = document.createElement("audio");
       audio.autoplay = true;
       audio.playsInline = true;
       document.getElementById("rtc-audio-container").appendChild(audio);
-      this.audioElements.set(peerId, audio);
+      this.audioElements.set(audioKey, audio);
       if (typeof audio.setSinkId === "function" && this.outputDeviceId) {
         audio.setSinkId(this.outputDeviceId).catch(() => {});
       }
@@ -530,7 +570,7 @@ export class RtcManager {
 
     // Use a single shared Web Audio GainNode to allow 0%-200% per-user volume
     try {
-      if (!this.peerGains.has(peerId)) {
+      if (!this.peerGains.has(audioKey)) {
         if (!this._sharedOutCtx) {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           this._sharedOutCtx = new AudioCtx();
@@ -543,7 +583,7 @@ export class RtcManager {
         gainNode.gain.value = this.deafened ? 0 : this.getPeerVolume(peerId) / 100;
         source.connect(gainNode);
         gainNode.connect(this._sharedOutCtx.destination);
-        this.peerGains.set(peerId, { ctx: this._sharedOutCtx, source, gainNode });
+        this.peerGains.set(audioKey, { ctx: this._sharedOutCtx, source, gainNode });
         audio.muted = true; // Output handled by GainNode
       }
     } catch {
@@ -566,23 +606,17 @@ export class RtcManager {
     if (pc) pc.close();
     this.peers.delete(peerId);
     this.remoteStreams.delete(peerId);
-    const g = this.peerGains.get(peerId);
-    if (g) {
-      try {
-        g.source.disconnect();
-        g.gainNode.disconnect();
-      } catch {
-        // Ignore
+    for (const key of Array.from(this.peerGains.keys())) {
+      if (key === peerId || key.startsWith(`${peerId}:`)) {
+        this._detachRemoteAudio(key);
       }
-      this.peerGains.delete(peerId);
+    }
+    for (const key of Array.from(this.audioElements.keys())) {
+      if (key === peerId || key.startsWith(`${peerId}:`)) {
+        this._detachRemoteAudio(key);
+      }
     }
     this._pendingIce.delete(peerId);
-    const audio = this.audioElements.get(peerId);
-    if (audio) {
-      audio.srcObject = null;
-      audio.remove();
-      this.audioElements.delete(peerId);
-    }
     this.onScreenStreamsChanged();
   }
 

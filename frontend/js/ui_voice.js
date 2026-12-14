@@ -112,12 +112,15 @@ export function renderVoiceStage() {
   const grid = $("voice-grid");
   const streams = rtc.getScreenStreams();
   const activeVideoKeys = new Set(streams.map((s) => `${s.userId}:${s.kind}:${s.stream.id}`));
+  const activeParticipantIds = new Set(participants.map((p) => p.user_id));
 
-  // Remove stale video tiles and participant avatar tiles without destroying active <video> streams
+  // Remove stale video tiles and departed participant tiles without interrupting active streams/sliders
   grid.querySelectorAll("[data-video-tile-key]").forEach((el) => {
     if (!activeVideoKeys.has(el.dataset.videoTileKey)) el.remove();
   });
-  grid.querySelectorAll("[data-participant-tile]").forEach((el) => el.remove());
+  grid.querySelectorAll("[data-participant-tile]").forEach((el) => {
+    if (!activeParticipantIds.has(el.dataset.participantTile)) el.remove();
+  });
 
   for (const scr of streams) {
     const key = `${scr.userId}:${scr.kind}:${scr.stream.id}`;
@@ -156,7 +159,15 @@ export function renderVoiceStage() {
   }
 
   for (const p of participants) {
-    const tile = document.createElement("div");
+    let tile = grid.querySelector(`[data-participant-tile="${p.user_id}"]`);
+    if (tile) {
+      tile.className = `voice-tile ${p.speaking ? "speaking" : ""}`;
+      const nameEl = tile.querySelector(".voice-tile-name");
+      if (nameEl) nameEl.innerHTML = `${escapeHtml(p.display_name)} ${p.muted ? icons.micOff : ""}`;
+      continue;
+    }
+
+    tile = document.createElement("div");
     tile.dataset.participantTile = p.user_id;
     tile.className = `voice-tile ${p.speaking ? "speaking" : ""}`;
     tile.innerHTML = `
