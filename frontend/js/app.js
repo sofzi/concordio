@@ -2170,8 +2170,265 @@ async function openPinnedMessagesModal() {
   });
 }
 
-function openServerSettingsModal(srv) {
-  openSettingsModal("server", srv);
+function closeFullscreenSettings() {
+  const fs = $("fullscreen-settings");
+  if (fs) {
+    fs.classList.add("hidden");
+    fs.innerHTML = "";
+  }
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    const fs = $("fullscreen-settings");
+    if (fs && !fs.classList.contains("hidden")) {
+      closeFullscreenSettings();
+    }
+  }
+});
+
+function openServerSettingsModal(srv, initialTab = "overview") {
+  if (!srv) return;
+  let activeTab = initialTab;
+
+  const renderServerSettings = () => {
+    const freshSrv = state.servers.find((s) => s.id === srv.id) || srv;
+    const isOwner = freshSrv.owner_id === state.user.id;
+    const fs = $("fullscreen-settings");
+    closeMobileDrawers();
+    closeModal();
+    fs.innerHTML = `
+      <nav class="fs-settings-sidebar">
+        <div class="fs-settings-cat">${escapeHtml(freshSrv.name)}</div>
+        <button type="button" class="settings-tab-btn icon-inline ${activeTab === "overview" ? "active" : ""}" data-sstab="overview">${icons.settings} <span>Visão Geral</span></button>
+        <button type="button" class="settings-tab-btn icon-inline ${activeTab === "channels" ? "active" : ""}" data-sstab="channels">${icons.speaker} <span>Canais</span></button>
+        <button type="button" class="settings-tab-btn icon-inline ${activeTab === "members" ? "active" : ""}" data-sstab="members">${icons.members} <span>Cargos e Membros</span></button>
+        ${
+          !isOwner
+            ? `<div style="margin-top:auto;padding-top:14px;border-top:1px solid var(--divider)">
+                 <button type="button" class="btn-danger btn-sm btn-full" id="fs-leave-srv-btn">Sair do Servidor</button>
+               </div>`
+            : ""
+        }
+      </nav>
+      <div class="fs-settings-main">
+        <div class="fs-settings-content" id="srv-settings-pane"></div>
+        <div class="fs-settings-close-col">
+          <button type="button" class="fs-esc-btn" id="close-srv-settings-x" title="Fechar (ESC)">
+            <span class="fs-esc-circle">${icons.close}</span>
+            <span>ESC</span>
+          </button>
+        </div>
+      </div>
+    `;
+    fs.classList.remove("hidden");
+
+    $("close-srv-settings-x").onclick = closeFullscreenSettings;
+    fs.querySelectorAll("[data-sstab]").forEach((btn) => {
+      btn.onclick = () => {
+        activeTab = btn.dataset.sstab;
+        renderServerSettings();
+      };
+    });
+    $("fs-leave-srv-btn")?.addEventListener("click", async () => {
+      await api.leaveServer(freshSrv.id);
+      state.servers = await api.getServers();
+      state.viewMode = "home";
+      state.activeServerId = null;
+      state.activeChannelId = null;
+      saveNavState();
+      closeFullscreenSettings();
+      renderAll();
+      showToast(`Você saiu de ${freshSrv.name}.`, "info");
+    });
+
+    const pane = $("srv-settings-pane");
+    if (activeTab === "overview") {
+      pane.innerHTML = `
+        <h2 class="modal-title">Visão Geral do Servidor</h2>
+        <p class="modal-sub">Convite: <strong>${escapeHtml(freshSrv.invite_code)}</strong>
+          <button type="button" class="btn-ghost btn-sm" id="copy-srv-inv-btn" style="margin-left:8px">Copiar Link</button>
+        </p>
+        ${
+          isOwner
+            ? `
+          <form id="srv-edit-form">
+            <div class="form-group">
+              <label>NOME DO SERVIDOR</label>
+              <input type="text" id="srv-edit-name" value="${escapeHtml(freshSrv.name)}" required />
+            </div>
+            <div class="form-group">
+              <label>COR DO ÍCONE</label>
+              <input type="color" id="srv-edit-color" value="${escapeHtml(freshSrv.icon_color || "#5865F2")}" style="height:38px;padding:2px" />
+            </div>
+            <div class="form-group">
+              <label>ÍCONE DO SERVIDOR (APAGA O ANTIGO AUTOMATICAMENTE)</label>
+              <input type="file" id="srv-icon-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
+            </div>
+            <button type="submit" class="btn-blurple">Salvar Alterações</button>
+          </form>
+        `
+            : `<p style="color:var(--text-muted)">Apenas o dono do servidor pode editar nome e ícone.</p>`
+        }
+      `;
+      $("copy-srv-inv-btn").onclick = () => {
+        const invUrl = `${location.origin}/?invite=${freshSrv.invite_code}`;
+        navigator.clipboard?.writeText(invUrl);
+        showToast("Link de convite copiado!", "success");
+      };
+      if (isOwner) {
+        $("srv-edit-form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            const body = {
+              name: $("srv-edit-name").value.trim(),
+              icon_color: $("srv-edit-color").value,
+            };
+            const file = $("srv-icon-file").files?.[0];
+            if (file) {
+              const up = await api.uploadFile(file);
+              body.icon_url = up.url;
+            }
+            await api.updateServer(freshSrv.id, body);
+            state.servers = await api.getServers();
+            renderServerRail();
+            renderSidebar();
+            renderServerSettings();
+            showToast("Servidor atualizado!", "success");
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+      }
+    } else if (activeTab === "channels") {
+      pane.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+          <h2 class="modal-title" style="margin:0">Canais do Servidor</h2>
+          ${isOwner ? `<div style="display:flex;gap:6px"><button type="button" class="btn-blurple btn-sm" id="srv-add-text-btn">+ Texto</button><button type="button" class="btn-ghost btn-sm" id="srv-add-voice-btn">+ Voz</button></div>` : ""}
+        </div>
+        <div id="manage-channels-list">
+          ${freshSrv.channels
+            .map(
+              (c) => `
+            <div class="channel-manage-row" data-mch="${c.id}">
+              <span class="icon-inline">${c.type === "voice" ? icons.speaker : "#"}</span>
+              <input type="text" value="${escapeHtml(c.name)}" ${isOwner ? "" : "disabled"} />
+              ${
+                isOwner
+                  ? `<button type="button" class="btn-ghost btn-sm" data-save-ch="${c.id}">Salvar</button>
+                     <button type="button" class="btn-danger btn-sm" data-del-ch="${c.id}">${icons.close}</button>`
+                  : ""
+              }
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      `;
+      $("srv-add-text-btn")?.addEventListener("click", () => {
+        closeFullscreenSettings();
+        openCreateChannelModal("text");
+      });
+      $("srv-add-voice-btn")?.addEventListener("click", () => {
+        closeFullscreenSettings();
+        openCreateChannelModal("voice");
+      });
+      if (isOwner) {
+        pane.querySelectorAll("[data-save-ch]").forEach((btn) => {
+          btn.onclick = async () => {
+            const row = btn.closest("[data-mch]");
+            const newName = row.querySelector("input").value.trim();
+            if (!newName) return;
+            await api.updateChannel(freshSrv.id, btn.dataset.saveCh, newName);
+            state.servers = await api.getServers();
+            renderSidebar();
+            showToast("Canal renomeado!", "success");
+          };
+        });
+        pane.querySelectorAll("[data-del-ch]").forEach((btn) => {
+          btn.onclick = async () => {
+            await api.deleteChannel(freshSrv.id, btn.dataset.delCh);
+            state.servers = await api.getServers();
+            renderSidebar();
+            renderServerSettings();
+            showToast("Canal excluído!", "info");
+          };
+        });
+      }
+    } else if (activeTab === "members") {
+      pane.innerHTML = `
+        <h2 class="modal-title">Cargos e Membros (${freshSrv.members.length})</h2>
+        <div id="manage-roles-list">
+          ${freshSrv.members
+            .map(
+              (m) => `
+            <div class="channel-manage-row" data-mrole="${m.id}">
+              <span style="min-width:90px;font-size:13px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.display_name)}</span>
+              <input type="text" placeholder="Cargo (ex: VIP)" value="${escapeHtml(m.role_name || "")}" ${isOwner ? "" : "disabled"} />
+              <input type="color" value="${escapeHtml(m.role_color || "#F2F3F5")}" style="width:36px;height:28px;padding:1px" ${isOwner ? "" : "disabled"} />
+              ${
+                isOwner
+                  ? `<button type="button" class="btn-ghost btn-sm" data-save-role="${m.id}">Salvar</button>
+                     ${
+                       m.id !== freshSrv.owner_id
+                         ? `<button type="button" class="btn-ghost btn-sm" data-transfer-owner="${m.id}">Dono</button>
+                            <button type="button" class="btn-danger btn-sm" data-kick-member="${m.id}">Expulsar</button>`
+                         : `<span class="role-badge">Dono</span>`
+                     }`
+                  : ""
+              }
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      `;
+      if (isOwner) {
+        pane.querySelectorAll("[data-save-role]").forEach((btn) => {
+          btn.onclick = async () => {
+            const row = btn.closest("[data-mrole]");
+            const roleName = row.querySelector('input[type="text"]').value.trim();
+            const roleColor = row.querySelector('input[type="color"]').value;
+            await api.updateMemberRole(freshSrv.id, btn.dataset.saveRole, {
+              role_name: roleName,
+              role_color: roleColor,
+            });
+            state.servers = await api.getServers();
+            renderMembersSidebar();
+            showToast("Cargo e cor atualizados!", "success");
+          };
+        });
+        pane.querySelectorAll("[data-kick-member]").forEach((btn) => {
+          btn.onclick = async () => {
+            try {
+              await api.kickMember(freshSrv.id, btn.dataset.kickMember);
+              state.servers = await api.getServers();
+              renderMembersSidebar();
+              renderServerSettings();
+              showToast("Membro expulso do servidor.", "info");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          };
+        });
+        pane.querySelectorAll("[data-transfer-owner]").forEach((btn) => {
+          btn.onclick = async () => {
+            try {
+              await api.transferOwnership(freshSrv.id, btn.dataset.transferOwner);
+              state.servers = await api.getServers();
+              closeFullscreenSettings();
+              renderAll();
+              showToast("Posse transferida!", "success");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          };
+        });
+      }
+    }
+  };
+
+  renderServerSettings();
 }
 
 function openCreateChannelModal(type) {
@@ -2198,7 +2455,7 @@ function openCreateChannelModal(type) {
   });
 }
 
-async function openSettingsModal(initialTab = "profile", targetServer = null) {
+async function openSettingsModal(initialTab = "profile") {
   let inputs = [];
   let outputs = [];
   try {
@@ -2209,27 +2466,9 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
     // Permission not granted yet
   }
 
-  const srv =
-    targetServer ||
-    (state.viewMode === "server" ? state.servers.find((s) => s.id === state.activeServerId) : null);
-  let activeTab = initialTab === "server" && !srv ? "profile" : initialTab;
-
-  const closeSettingsScreen = () => {
-    const fs = $("fullscreen-settings");
-    if (fs) {
-      fs.classList.add("hidden");
-      fs.innerHTML = "";
-    }
-    window.removeEventListener("keydown", onEscSettings);
-  };
-
-  const onEscSettings = (e) => {
-    if (e.key === "Escape") closeSettingsScreen();
-  };
-  window.addEventListener("keydown", onEscSettings);
+  let activeTab = ["profile", "voice", "chat"].includes(initialTab) ? initialTab : "profile";
 
   const renderSettingsModal = () => {
-    const isOwner = srv && srv.owner_id === state.user.id;
     const fs = $("fullscreen-settings");
     closeMobileDrawers();
     closeModal();
@@ -2240,12 +2479,6 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
         <div class="fs-settings-cat">CONFIGURAÇÕES DO APP</div>
         <button type="button" class="settings-tab-btn icon-inline ${activeTab === "voice" ? "active" : ""}" data-stab="voice">${icons.speaker} <span>Voz e Vídeo</span></button>
         <button type="button" class="settings-tab-btn icon-inline ${activeTab === "chat" ? "active" : ""}" data-stab="chat">${icons.chat} <span>Aparência e Chat</span></button>
-        ${
-          srv
-            ? `<div class="fs-settings-cat">SERVIDOR</div>
-               <button type="button" class="settings-tab-btn icon-inline ${activeTab === "server" ? "active" : ""}" data-stab="server">${icons.settings} <span>${escapeHtml(srv.name)}</span></button>`
-            : ""
-        }
         <div style="margin-top:auto;padding-top:14px;border-top:1px solid var(--divider)">
           <button type="button" class="btn-danger btn-sm btn-full" id="logout-btn">Sair da Conta</button>
         </div>
@@ -2262,202 +2495,22 @@ async function openSettingsModal(initialTab = "profile", targetServer = null) {
     `;
     fs.classList.remove("hidden");
 
-    $("close-settings-x").addEventListener("click", closeSettingsScreen);
+    $("close-settings-x").addEventListener("click", closeFullscreenSettings);
     $("logout-btn").addEventListener("click", () => {
       leaveVoiceChannel();
       setToken("");
+      localStorage.removeItem("sherex_nav");
       state.user = null;
+      state.servers = [];
+      state.friendsData = { friends: [], incoming: [], outgoing: [] };
+      state.messages = [];
+      state.messageCache.clear();
+      state.unreadChannels = {};
+      state.unreadDms = {};
       if (state.ws) state.ws.close();
-      closeSettingsScreen();
-      function closeContextMenu() {
-  $("context-menu")?.classList.add("hidden");
-}
-
-document.addEventListener("click", (e) => {
-  const cm = $("context-menu");
-  if (cm && !cm.classList.contains("hidden") && !cm.contains(e.target)) {
-    cm.classList.add("hidden");
-  }
-});
-
-function openServerDropdown(srv, rect) {
-  const menu = $("context-menu");
-  if (!menu) return;
-  const isOwner = srv.owner_id === state.user.id;
-  menu.innerHTML = `
-    <button type="button" class="dropdown-item" id="dd-invite"><span>Convidar Pessoas</span>${icons.link}</button>
-    <button type="button" class="dropdown-item" id="dd-settings"><span>Configurações do Servidor</span>${icons.settings}</button>
-    <div class="profile-pop-divider"></div>
-    <button type="button" class="dropdown-item" id="dd-new-text"><span>Criar Canal de Texto</span><span>#</span></button>
-    <button type="button" class="dropdown-item" id="dd-new-voice"><span>Criar Canal de Voz</span>${icons.speaker}</button>
-    ${!isOwner ? `<div class="profile-pop-divider"></div><button type="button" class="dropdown-item danger" id="dd-leave-srv"><span>Sair do Servidor</span>${icons.close}</button>` : ""}
-  `;
-  menu.style.left = `${Math.max(8, rect.left + 8)}px`;
-  menu.style.top = `${rect.bottom + 4}px`;
-  menu.classList.remove("hidden");
-
-  $("dd-leave-srv")?.addEventListener("click", async () => {
-    closeContextMenu();
-    try {
-      await api.leaveServer(srv.id);
-      state.servers = await api.getServers();
-      state.viewMode = "home";
-      state.activeServerId = null;
-      state.activeChannelId = null;
-      saveNavState();
-      renderAll();
-      showToast(`Você saiu de ${srv.name}.`, "info");
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  });
-
-  $("dd-invite").onclick = () => {
-    closeContextMenu();
-    const invUrl = `${location.origin}/?invite=${srv.invite_code}`;
-    navigator.clipboard?.writeText(invUrl);
-    showToast(`Link copiado: ${invUrl}`, "success");
-  };
-  $("dd-settings").onclick = () => {
-    closeContextMenu();
-    openServerSettingsModal(srv);
-  };
-  $("dd-new-text").onclick = () => {
-    closeContextMenu();
-    openCreateChannelModal("text");
-  };
-  $("dd-new-voice").onclick = () => {
-    closeContextMenu();
-    openCreateChannelModal("voice");
-  };
-}
-
-function openMessageContextMenu(m, x, y) {
-  const menu = $("context-menu");
-  if (!menu) return;
-  const isDm = state.viewMode === "home";
-  const authorId = m.author_id || m.sender_id;
-  const isMine = authorId === state.user.id;
-  const srv = !isDm ? state.servers.find((s) => s.id === state.activeServerId) : null;
-  const canDelete = isMine || (!isDm && srv && srv.owner_id === state.user.id);
-
-  menu.innerHTML = `
-    <button type="button" class="dropdown-item" id="cm-reply"><span>Responder</span>${icons.reply}</button>
-    <button type="button" class="dropdown-item" id="cm-react"><span>Reagir</span>${icons.smile}</button>
-    ${!isDm ? `<button type="button" class="dropdown-item" id="cm-pin"><span>${m.is_pinned ? "Desafixar" : "Fixar Mensagem"}</span>${icons.pin}</button>` : ""}
-    ${m.content ? `<button type="button" class="dropdown-item" id="cm-copy"><span>Copiar Texto</span>${icons.link}</button>` : ""}
-    ${isMine ? `<button type="button" class="dropdown-item" id="cm-edit"><span>Editar Mensagem</span>${icons.edit}</button>` : ""}
-    ${canDelete ? `<div class="profile-pop-divider"></div><button type="button" class="dropdown-item danger" id="cm-del"><span>Apagar Mensagem</span>${icons.trash}</button>` : ""}
-  `;
-
-  const left = Math.min(x, window.innerWidth - 225);
-  const top = Math.min(y, window.innerHeight - 250);
-  menu.style.left = `${Math.max(8, left)}px`;
-  menu.style.top = `${Math.max(8, top)}px`;
-  menu.classList.remove("hidden");
-
-  $("cm-reply").onclick = () => {
-    closeContextMenu();
-    state.replyTo = { id: m.id, display_name: m.display_name, content: m.content };
-    renderReplyBanner();
-    $("chat-input")?.focus();
-  };
-  $("cm-react").onclick = () => {
-    closeContextMenu();
-    openQuickReactModal(m.id);
-  };
-  $("cm-pin")?.addEventListener("click", async () => {
-    closeContextMenu();
-    const res = await api.togglePinMessage(state.activeChannelId, m.id);
-    showToast(res.is_pinned ? "Mensagem fixada!" : "Mensagem desafixada.", "info");
-  });
-  $("cm-copy")?.addEventListener("click", () => {
-    closeContextMenu();
-    navigator.clipboard?.writeText(m.content || "");
-    showToast("Texto copiado!", "success");
-  });
-  $("cm-edit")?.addEventListener("click", () => {
-    closeContextMenu();
-    openEditMessageModal(m.id);
-  });
-  $("cm-del")?.addEventListener("click", async () => {
-    closeContextMenu();
-    if (isDm) await api.deleteDmMessage(state.activeDmUserId, m.id);
-    else await api.deleteChannelMessage(state.activeChannelId, m.id);
-  });
-}
-
-function openSearchModal() {
-  const isDm = state.viewMode === "home";
-  if (isDm && !state.activeDmUserId) return;
-  if (!isDm && !state.activeChannelId) return;
-
-  openModal(
-    `
-    <h2 class="modal-title icon-inline">${icons.search} <span>Buscar Mensagens</span></h2>
-    <form id="search-msgs-form" style="display:flex;gap:8px;margin-top:12px">
-      <input type="text" id="search-msgs-input" placeholder="Digite palavras-chave..." required style="flex:1;background:var(--bg-tertiary);border:none;border-radius:4px;padding:10px 12px;color:var(--text-primary);font-size:15px;outline:none" />
-      <button type="submit" class="btn-blurple btn-sm">Buscar</button>
-    </form>
-    <div id="search-results-box" style="margin-top:14px;max-height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
-      <p style="color:var(--text-muted);font-size:13px">Digite algo para pesquisar nesta conversa.</p>
-    </div>
-    <div class="modal-actions">
-      <button type="button" class="btn-ghost" id="close-search-btn">Fechar</button>
-    </div>
-  `,
-    true
-  );
-
-  $("close-search-btn").onclick = closeModal;
-  $("search-msgs-input").focus();
-
-  $("search-msgs-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const q = $("search-msgs-input").value.trim();
-    if (!q) return;
-    const box = $("search-results-box");
-    box.innerHTML = `<p style="color:var(--text-muted);font-size:13px">Buscando...</p>`;
-    try {
-      const results = isDm
-        ? await api.searchDmMessages(state.activeDmUserId, q)
-        : await api.searchChannelMessages(state.activeChannelId, q);
-      if (results.length === 0) {
-        box.innerHTML = `<p style="color:var(--text-muted);font-size:13px">Nenhuma mensagem encontrada para "${escapeHtml(q)}".</p>`;
-        return;
-      }
-      box.innerHTML = results
-        .map(
-          (m) => `
-          <div style="background:var(--bg-secondary);padding:10px 12px;border-radius:6px">
-            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-              <strong>${escapeHtml(m.display_name)}</strong>
-              <span style="color:var(--text-muted)">${formatDateDivider(m.created_at)} ${formatTime(m.created_at)}</span>
-            </div>
-            <div style="font-size:14px">${formatMessageText(m.content || "")}</div>
-          </div>
-        `
-        )
-        .join("");
-    } catch (err) {
-      box.innerHTML = `<p style="color:var(--red);font-size:13px">${escapeHtml(err.message)}</p>`;
-    }
-  });
-}
-
-window.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-    const inChat =
-      (state.viewMode === "server" && state.activeChannelId) ||
-      (state.viewMode === "home" && state.activeDmUserId);
-    if (inChat && $("fullscreen-settings")?.classList.contains("hidden")) {
-      e.preventDefault();
-      openSearchModal();
-    }
-  }
-});
-
-bootstrap();
+      closeFullscreenSettings();
+      history.pushState({}, "", "/");
+      bootstrap();
     });
     fs.querySelectorAll("[data-stab]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2469,6 +2522,7 @@ bootstrap();
     const pane = $("settings-pane");
     if (activeTab === "profile") {
       pane.innerHTML = `
+        <h2 class="modal-title">Minha Conta</h2>
         <form id="tab-profile-form">
           <div class="form-group">
             <label>NOME EXIBIDO</label>
@@ -2523,6 +2577,7 @@ bootstrap();
       });
     } else if (activeTab === "voice") {
       pane.innerHTML = `
+        <h2 class="modal-title">Voz e Vídeo</h2>
         <form id="tab-voice-form">
           <div class="form-group">
             <label>MICROFONE (ENTRADA)</label>
@@ -2591,6 +2646,7 @@ bootstrap();
       });
     } else if (activeTab === "chat") {
       pane.innerHTML = `
+        <h2 class="modal-title">Aparência e Chat</h2>
         <form id="tab-chat-form">
           <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
             <input type="checkbox" id="set-compact-chat" ${state.compactChat ? "checked" : ""} />
@@ -2620,159 +2676,6 @@ bootstrap();
         renderMembersSidebar();
         showToast("Preferências de chat aplicadas!", "success");
       });
-    } else if (activeTab === "server" && srv) {
-      pane.innerHTML = `
-        <p class="modal-sub">Convite: <strong>${escapeHtml(srv.invite_code)}</strong>
-          <button type="button" class="btn-ghost btn-sm" id="copy-srv-inv-btn" style="margin-left:8px">Copiar</button>
-        </p>
-        ${
-          isOwner
-            ? `
-          <form id="srv-edit-form">
-            <div class="form-group">
-              <label>NOME DO SERVIDOR</label>
-              <input type="text" id="srv-edit-name" value="${escapeHtml(srv.name)}" required />
-            </div>
-            <div class="form-group">
-              <label>COR DO ÍCONE</label>
-              <input type="color" id="srv-edit-color" value="${escapeHtml(srv.icon_color || "#5865F2")}" style="height:38px;padding:2px" />
-            </div>
-            <div class="form-group">
-              <label>ÍCONE DO SERVIDOR (APAGA O ANTIGO AUTOMATICAMENTE)</label>
-              <input type="file" id="srv-icon-file" accept=".png,.jpg,.jpeg,.gif,.webp" />
-            </div>
-            <button type="submit" class="btn-blurple btn-sm">Salvar Servidor</button>
-          </form>
-          <div style="margin:16px 0;border-top:1px solid var(--divider)"></div>
-          <label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:8px">GERENCIAR CANAIS</label>
-          <div id="manage-channels-list">
-            ${srv.channels
-              .map(
-                (c) => `
-              <div class="channel-manage-row" data-mch="${c.id}">
-                <span class="icon-inline">${c.type === "voice" ? icons.speaker : "#"}</span>
-                <input type="text" value="${escapeHtml(c.name)}" />
-                <button type="button" class="btn-ghost btn-sm" data-save-ch="${c.id}">Salvar</button>
-                <button type="button" class="btn-danger btn-sm" data-del-ch="${c.id}">${icons.close}</button>
-              </div>
-            `
-              )
-              .join("")}
-          </div>
-          <div style="margin:16px 0;border-top:1px solid var(--divider)"></div>
-          <label style="font-size:11px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:8px">CARGOS E CORES DE MEMBROS</label>
-          <div id="manage-roles-list">
-            ${srv.members
-              .map(
-                (m) => `
-              <div class="channel-manage-row" data-mrole="${m.id}">
-                <span style="min-width:85px;font-size:13px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.display_name)}</span>
-                <input type="text" placeholder="Cargo (ex: VIP)" value="${escapeHtml(m.role_name || "")}" />
-                <input type="color" value="${escapeHtml(m.role_color || "#F2F3F5")}" style="width:36px;height:28px;padding:1px" />
-                <button type="button" class="btn-ghost btn-sm" data-save-role="${m.id}">Salvar</button>
-                ${
-                  m.id !== srv.owner_id
-                    ? `<button type="button" class="btn-ghost btn-sm" data-transfer-owner="${m.id}" title="Transferir Posse">Dono</button>
-                       <button type="button" class="btn-danger btn-sm" data-kick-member="${m.id}" title="Expulsar Membro">Expulsar</button>`
-                    : ""
-                }
-              </div>
-            `
-              )
-              .join("")}
-          </div>
-        `
-            : `<p style="color:var(--text-muted)">Apenas o dono do servidor pode alterar nome, ícone e canais.</p>`
-        }
-      `;
-      $("copy-srv-inv-btn").addEventListener("click", () => {
-        const invUrl = `${location.origin}/?invite=${srv.invite_code}`;
-        navigator.clipboard?.writeText(invUrl);
-        showToast("Link de convite copiado!", "success");
-      });
-      if (isOwner) {
-        $("srv-edit-form").addEventListener("submit", async (e) => {
-          e.preventDefault();
-          try {
-            const body = {
-              name: $("srv-edit-name").value.trim(),
-              icon_color: $("srv-edit-color").value,
-            };
-            const file = $("srv-icon-file").files?.[0];
-            if (file) {
-              const up = await api.uploadFile(file);
-              body.icon_url = up.url;
-            }
-            await api.updateServer(srv.id, body);
-            state.servers = await api.getServers();
-            renderServerRail();
-            renderSidebar();
-            showToast("Servidor atualizado!", "success");
-          } catch (err) {
-            showToast(err.message, "error");
-          }
-        });
-        pane.querySelectorAll("[data-save-ch]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const row = btn.closest("[data-mch]");
-            const newName = row.querySelector("input").value.trim();
-            if (!newName) return;
-            await api.updateChannel(srv.id, btn.dataset.saveCh, newName);
-            state.servers = await api.getServers();
-            renderSidebar();
-            showToast("Canal renomeado!", "success");
-          });
-        });
-        pane.querySelectorAll("[data-del-ch]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            await api.deleteChannel(srv.id, btn.dataset.delCh);
-            state.servers = await api.getServers();
-            renderSidebar();
-            renderSettingsModal();
-            showToast("Canal excluído!", "info");
-          });
-        });
-        pane.querySelectorAll("[data-save-role]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const row = btn.closest("[data-mrole]");
-            const roleName = row.querySelector('input[type="text"]').value.trim();
-            const roleColor = row.querySelector('input[type="color"]').value;
-            await api.updateMemberRole(srv.id, btn.dataset.saveRole, {
-              role_name: roleName,
-              role_color: roleColor,
-            });
-            state.servers = await api.getServers();
-            renderMembersSidebar();
-            showToast("Cargo e cor atualizados!", "success");
-          });
-        });
-        pane.querySelectorAll("[data-kick-member]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            try {
-              await api.kickMember(srv.id, btn.dataset.kickMember);
-              state.servers = await api.getServers();
-              renderMembersSidebar();
-              renderSettingsModal();
-              showToast("Membro expulso do servidor.", "info");
-            } catch (err) {
-              showToast(err.message, "error");
-            }
-          });
-        });
-        pane.querySelectorAll("[data-transfer-owner]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            try {
-              await api.transferOwnership(srv.id, btn.dataset.transferOwner);
-              state.servers = await api.getServers();
-              closeSettingsScreen();
-              renderAll();
-              showToast("Posse transferida!", "success");
-            } catch (err) {
-              showToast(err.message, "error");
-            }
-          });
-        });
-      }
     }
   };
 
